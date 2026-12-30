@@ -86,10 +86,47 @@ def parse_csv(data: bytes) -> ParseResult:
     return ParseResult(df=df, encoding=encoding, delimiter=delimiter, raw_columns=raw_columns)
 
 
+def _has_group_title_row(raw: pd.DataFrame) -> bool:
+    """检测「首行为分组标题、第二行为真实列名」的两级表头布局。
+
+    真实世界临床 Excel 常见：第 1 行是合并单元格的分组名（基础疾病/术中资料…），
+    大量列为空；第 2 行才是真正的列名。判定规则：
+    - 首行非空单元格数 < 总列数的一半（分组标题只覆盖少数列），且
+    - 第 2 行非空单元格数 >= 总列数的 80%（真实列名几乎填满），且
+    - 首行与第 2 行的文本重叠比例低（排除首行就是列名的正常情况）。
+    """
+    if len(raw) < 2:
+        return False
+    n_cols = raw.shape[1]
+    row1 = [str(v).strip() for v in raw.iloc[0].tolist() if pd.notna(v) and str(v).strip()]
+    row2 = [str(v).strip() for v in raw.iloc[1].tolist() if pd.notna(v) and str(v).strip()]
+    if not row1 or not row2:
+        return False
+    if len(row1) >= n_cols * 0.5:
+        return False
+    if len(row2) < n_cols * 0.8:
+        return False
+    overlap = len(set(row1) & set(row2))
+    return overlap < len(row1) * 0.5
+
+
 def parse_excel(data: bytes) -> ParseResult:
-    df = pd.read_excel(io.BytesIO(data))
-    header_row = pd.read_excel(io.BytesIO(data), header=None, nrows=1)
-    raw_columns = [str(c) for c in header_row.iloc[0].tolist()] if len(header_row) else None
+    """解析 Excel；自动识别两级表头（首行分组标题 → 第 2 行列名）。"""
+    raw = pd.read_excel(io.BytesIO(data), header=None)
+    header_row_idx = 0
+    if _has_group_title_row(raw):
+        header_row_idx = 1
+    header = raw.iloc[header_row_idx].tolist()
+    df = raw.iloc[header_row_idx + 1 :].copy()
+    # 先丢弃表头为空的尾列（Excel 常见的空白占位列），再命名：否则多个空表头
+    # 都变成字符串 "nan" 触发 RV003 重复列名 blocker。
+    keep = [i for i, h in enumerate(header) if pd.notna(h) and str(h).strip()]
+    df = df.iloc[:, keep]
+    header = [header[i] for i in keep]
+    df.columns = [str(c).replace("\n", "").strip() for c in header]
+    df = df.reset_index(drop=True)
+    # 列名仅去除换行（Excel 表头常用 Alt+Enter 换行排版），其余保持原样
+    raw_columns = [str(c) for c in header]
     return ParseResult(df=df, encoding=None, delimiter=None, raw_columns=raw_columns)
 
 

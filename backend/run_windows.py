@@ -41,15 +41,19 @@ def _setup_windows_fonts() -> None:
     if not (font_dir / "NotoSansCJKsc-Regular.otf").exists():
         return
     cache = Path(__file__).resolve().parent / ".data" / "fontconfig-cache"
-    cache.mkdir(parents=True, exist_ok=True)
     conf_dir = local / "fontconfig"
-    conf_dir.mkdir(exist_ok=True)
     conf = conf_dir / "fonts.conf"
-    conf.write_text(
-        "<?xml version='1.0'?>\n<!DOCTYPE fontconfig SYSTEM 'fonts.dtd'>\n<fontconfig>\n"
-        f"  <dir>{font_dir}</dir>\n  <cachedir>{cache}</cachedir>\n</fontconfig>\n",
-        encoding="utf-8",
-    )
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+        conf_dir.mkdir(exist_ok=True)
+        conf.write_text(
+            "<?xml version='1.0'?>\n<!DOCTYPE fontconfig SYSTEM 'fonts.dtd'>\n<fontconfig>\n"
+            f"  <dir>{font_dir}</dir>\n  <cachedir>{cache}</cachedir>\n</fontconfig>\n",
+            encoding="utf-8",
+        )
+    except OSError as exc:  # 文件被占用/权限不足：字体设置是可选增强，不得阻塞启动
+        print(f"[run_windows] fontconfig setup skipped: {exc}", file=sys.stderr)
+        return
     os.environ["FONTCONFIG_FILE"] = str(conf)
 
 

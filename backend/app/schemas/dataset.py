@@ -26,7 +26,8 @@ class Issue(BaseModel):
     severity: Literal["blocker", "critical", "warning", "info"]
     column: str | None = None
     message: str
-    detail: str | None = None
+    # AI_RECOMMEND 伪 issue 携带结构化推荐（recommended_tasks 等），普通规则为人读字符串
+    detail: str | dict[str, Any] | None = None
     suggestion: str = ""
     affected_rows: int | None = None
     # T6.1(docs/14 §5 变更记录 2026-08-28):受影响行号(0 基,≤20)与富文案修复指引

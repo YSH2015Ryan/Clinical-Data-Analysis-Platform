@@ -111,9 +111,30 @@ def get_registry() -> ModelRegistry:
     return _registry
 
 
+def _to_parquet_scalar(v: Any) -> Any:
+    """object 列统一为可序列化标量：datetime→ISO，null/NaT/NA→None，其余→str。"""
+    if v is None or v is pd.NaT or v is pd.NA:
+        return None
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if hasattr(v, "isoformat"):
+        return v.isoformat()
+    return str(v)
+
+
 def _put_df(storage: Any, key: str, df: pd.DataFrame) -> str:
     buf = io.BytesIO()
-    df.to_parquet(buf, index=False)
+    # Parquet 要求每列类型统一；真实数据常见混合列（如日期列同时含 datetime 与
+    # 无法解析的字符串 "2026/13/45"），pyarrow 会抛 ArrowTypeError。把 object 列
+    # 统一序列化为字符串（ISO 格式），保证可序列化且不丢信息。
+    out = df.copy()
+    for col in out.columns:
+        if out[col].dtype == object:
+            out[col] = out[col].map(_to_parquet_scalar)
+    out.to_parquet(buf, index=False)
     buf.seek(0)
     return str(storage.put(key, buf, buf.getbuffer().nbytes, "application/octet-stream"))
 

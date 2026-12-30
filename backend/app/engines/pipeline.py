@@ -9,6 +9,7 @@
 分层纪律：engines 只依赖数据处理库，禁止 import fastapi/celery/sqlalchemy。
 """
 
+import datetime
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib import metadata as importlib_metadata
@@ -164,8 +165,13 @@ def _jsonable(value: Any) -> Any:
         return None if np.isnan(value) else float(value)
     if isinstance(value, float) and np.isnan(value):
         return None
-    # 处理 Pandas 时间类型（Timestamp, Timedelta 等）
-    if isinstance(value, pd.Timestamp):
+    # NaT/NA 必须先于 datetime 判断：pd.NaT 是 datetime 子类实例，否则会被 isoformat 成 "NaT"
+    if value is pd.NaT or value is pd.NA:
+        return None
+    # 处理 Pandas / 原生时间类型（Excel 日期列经统计量可能带出 datetime.date 等）
+    if isinstance(value, (pd.Timestamp, datetime.datetime)):
+        return value.isoformat()
+    if isinstance(value, datetime.date):
         return value.isoformat()
     if isinstance(value, pd.Timedelta):
         return value.total_seconds()
