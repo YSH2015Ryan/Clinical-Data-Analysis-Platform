@@ -23,15 +23,53 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib import font_manager
+
+# ---- 中文字体探测（T-FIX：中文标签乱码修复）----
+# matplotlib 的 font.sans-serif 是逐字符回退链（≥3.6），但前提是链里每个字体名
+# 在本机真实存在。此前硬编码 'Noto Sans CJK SC'——该名只在 Linux 的 fonts-noto-cjk
+# 包中存在；Windows/macOS 上叫别的名字，于是中文字形回退到 DejaVu Sans（无 CJK）
+# 而渲染成缺字方块。这里按平台/实际安装探测一个可用的 CJK 字体插入链中。
+_CJK_FONT_CANDIDATES = (
+    # 顺序即优先级：优先静态字重（非 Variable Font）的字体，避免 findfont 回退到 weight=100
+    "Noto Sans CJK SC",  # Linux（Docker 镜像 fonts-noto-cjk，静态）
+    "Source Han Sans SC",  # 思源黑体（Adobe/Google，静态）
+    "Source Han Sans CN",
+    "Microsoft YaHei",  # Windows 自带（静态，含完整拉丁字形）
+    "PingFang SC",  # macOS 自带
+    "Hiragino Sans GB",
+    "SimHei",  # Windows 自带（静态）
+    "WenQuanYi Micro Hei",
+    "WenQuanYi Zen Hei",
+    "Noto Sans SC",  # Google Fonts 可变字体版（最后备选，weight 探测可能异常）
+)
+
+
+def _detect_cjk_font() -> str | None:
+    """返回本机 matplotlib 字体表中第一个存在的 CJK 字体名；找不到返回 None。"""
+    available = {f.name for f in font_manager.fontManager.ttflist}
+    for name in _CJK_FONT_CANDIDATES:
+        if name in available:
+            return name
+    return None
+
+
+_CJK_FONT = _detect_cjk_font()
+# 西文优先 Arial/Helvetica（期刊惯例），中文逐字符回退到探测到的 CJK 字体。
+# 关键：font.family 必须直接给字体列表（而非 family=sans-serif + sans-serif 列表），
+# matplotlib ≥3.6 只对 family 列表做逐字形回退；rcParams 的 sans-serif 列表仅在
+# 首个字体不存在时整体切换，不按字符回退（T-FIX：中文标签乱码修复）。
+_FAMILY_CHAIN = ["Arial", "Helvetica"]
+if _CJK_FONT:
+    _FAMILY_CHAIN.append(_CJK_FONT)
+_FAMILY_CHAIN.append("DejaVu Sans")
 
 # ---- 期刊级样式（作用域化：不污染全局 rcParams）----
 # 注意：不能在模块级 rcParams.update()。matplotlib rcParams 是进程全局状态，
-# 这里改了 font.sans-serif 会把同进程的 chart_png.py（报告用，中文优先
-# Noto Sans CJK）一起改掉，造成跨模块回归。每个 figure 用 plt.rc_context(_RC)
-# 包裹，渲染结束自动还原。
+# 这里改了 font.family 会把同进程的 chart_png.py 一起改掉，造成跨模块回归。
+# 每个 figure 用 plt.rc_context(_RC) 包裹，渲染结束自动还原。
 _RC = {
-    "font.family": "sans-serif",
-    "font.sans-serif": ["Arial", "Helvetica", "Noto Sans CJK SC", "DejaVu Sans"],
+    "font.family": _FAMILY_CHAIN,
     "font.size": 8,
     "axes.titlesize": 9,
     "axes.labelsize": 8,

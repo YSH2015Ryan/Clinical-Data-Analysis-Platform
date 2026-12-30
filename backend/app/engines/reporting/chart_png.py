@@ -17,10 +17,13 @@ matplotlib.use("Agg")  # 无显示环境（worker 容器）
 import matplotlib.pyplot as plt
 import numpy as np
 
-# CJK 字体（docs/10 §2.1）：Noto Sans CJK SC 同时覆盖中英文，单字体即可混排；
-# 缺字体环境（本地开发）回退 DejaVu Sans，中文渲染为缺字方块但不中断
-matplotlib.rcParams["font.family"] = "sans-serif"
-matplotlib.rcParams["font.sans-serif"] = ["Noto Sans CJK SC", "DejaVu Sans"]
+# CJK 字体（docs/10 §2.1）：按本机实际安装探测可用的 CJK 字体，避免硬编码
+# 'Noto Sans CJK SC'（仅 Linux fonts-noto-cjk 存在）在 Windows/macOS 上
+# 回退到 DejaVu Sans 而把中文渲染成缺字方块（T-FIX）。
+# font.family 必须直接给字体列表，matplotlib 才会逐字形回退（西文 Arial / 中文 CJK）。
+from app.engines.reporting.chart_publication import _FAMILY_CHAIN
+
+matplotlib.rcParams["font.family"] = list(_FAMILY_CHAIN)
 matplotlib.rcParams["axes.unicode_minus"] = False  # 负号走 ASCII，避免缺字
 
 _KIND_TITLES = {
