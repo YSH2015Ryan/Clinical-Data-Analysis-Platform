@@ -98,11 +98,50 @@ SEMANTIC_DICT: dict[str, tuple[str, ...]] = {
         "复发",
         "进展",
     ),
-    "Label": ("label", "target", "outcome", "group", "标签", "分组"),
+    "Label": (
+        "label",
+        "target",
+        "outcome",
+        "group",
+        "标签",
+        "分组",
+        # 临床常见二分类/多分类结局词（T-FIX：结局列误识别修复）。
+        # 注意：recurrence/死亡 保留在 Event（生存分析语境优先），避免一词双义。
+        "readmission",
+        "readmit",
+        "mortality",
+        "relapse",
+        "complication",
+        "complications",
+        "sepsis",
+        "aki",
+        "stroke",
+        "reoperation",
+        "reintervention",
+        "icu_admission",
+        "icu",
+        "transfusion",
+        "rejection",
+        "graft_loss",
+        "再入院",
+        "并发症",
+        "脓毒症",
+        "卒中",
+        "阳性",
+    ),
 }
 
 # 模式规则关键词（08 §1.2：0/1 且列名含 event/death/recur → 事件列）
 _EVENT_NAME_HINTS = ("event", "death", "recur", "status", "死亡", "结局", "复发", "进展", "事件")
+
+# T-FIX 扩展的临床结局词：词元命中后还要求取值为二值/低基数类别（见 recognize_semantic）
+# 仅收录 ASCII 词（中文结局词按子串匹配，取值守卫由 task_detection 的 binary 判定兜底）
+_CLINICAL_LABEL_WORDS = frozenset(
+    a
+    for a in SEMANTIC_DICT["Label"]
+    if a.isascii() and a not in {"label", "target", "outcome", "group"}
+)
+_LABEL_MAX_UNIQUE = 10
 
 
 @dataclass(frozen=True)
@@ -142,7 +181,10 @@ def _tokens(name: str) -> list[str]:
 
 
 def recognize_semantic(name: str, s: pd.Series) -> ColumnSemantic:
-    """列名 + 取值 → 语义识别。优先级：词典精确(1.0) > token/中文子串(0.9) > 模式规则(0.85)。"""
+    """列名 + 取值 → 语义识别。
+
+    优先级：词典精确(1.0) > token/中文子串(0.9) > 词干前缀(0.85) > 模式规则(0.85)。
+    """
     norm = _normalize(name)
     if not norm:
         return ColumnSemantic(None, 0.0, "列名为空")
@@ -156,7 +198,24 @@ def recognize_semantic(name: str, s: pd.Series) -> ColumnSemantic:
             if alias_norm in norm:
                 return ColumnSemantic(semantic, 0.9, f"中文子串匹配「{alias_norm}」")
         elif alias_norm in name_tokens:
+            # 临床结局词（T-FIX 扩展项）只有取值为二值/低基数类别时才算结局列：
+            # mortality_rate / readmission_count 这类连续计数列不应被当成 Label。
+            if semantic == "Label" and alias_norm in _CLINICAL_LABEL_WORDS:
+                if int(s.dropna().nunique()) > _LABEL_MAX_UNIQUE:
+                    continue  # 连续取值，不视为结局列；继续检查其他词典项
+                return ColumnSemantic(semantic, 0.9, f"词元匹配「{alias_norm}」（取值为结局类型）")
             return ColumnSemantic(semantic, 0.9, f"词元匹配「{alias_norm}」")
+    # 词干前缀匹配：readmission_30d / mortality_90d / complication_grade 等
+    # 「结局词 + 随访窗/分级后缀」的复合列名（T-FIX：结局列误识别修复）。
+    # 仅对 Label 语义启用，要求后缀以数字开头，且取值为二值/低基数类别。
+    label_like_values = int(s.dropna().nunique()) <= _LABEL_MAX_UNIQUE
+    for alias_norm, semantic in _NORMALIZED_DICT.items():
+        if semantic != "Label" or not alias_norm.isascii() or len(alias_norm) < 4:
+            continue
+        if norm.startswith(alias_norm) and len(norm) > len(alias_norm):
+            tail = norm[len(alias_norm) :]
+            if tail[0].isdigit() and label_like_values:
+                return ColumnSemantic("Label", 0.85, f"词干前缀匹配「{alias_norm}」+随访窗后缀")
     # 模式规则：0/1 取值 + 事件关键词 → 事件列
     if _is_binary(s) and any(hint in norm for hint in _EVENT_NAME_HINTS):
         return ColumnSemantic("Event", 0.85, "0/1 取值且列名含事件关键词")

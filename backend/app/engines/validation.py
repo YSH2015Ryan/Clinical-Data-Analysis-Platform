@@ -465,6 +465,10 @@ def validate(
             if len(non_null):
                 profile["min"] = _native(non_null.min())
                 profile["max"] = _native(non_null.max())
+        # 二值列阳性率：结局候选平局打破依据（T-FIX：结局列误识别修复）
+        s_nn = s.dropna()
+        if len(s_nn) and set(pd.unique(s_nn).tolist()).issubset({0, 1}):
+            profile["positive_rate"] = round(float((s_nn == 1).sum()) / len(s_nn), 4)
         profiles.append(profile)
         semantics[name] = sem.semantic
         dtypes[name] = dtype

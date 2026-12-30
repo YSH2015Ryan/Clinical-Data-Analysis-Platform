@@ -66,8 +66,20 @@ class DeepsurvAdapter:
         event, time = _split_y(y_val)
         x = np.asarray(pd.DataFrame(X_val), dtype=np.float32)
         risk = np.asarray(self._model.predict(x), dtype=float).ravel()
-        surv_df = self._model.predict_surv_df(x, times=self._grid)
-        surv_pred = surv_df.to_numpy().T  # (n_samples, n_times)
+        # pycox 0.3.0 的 predict_surv_df 不接受 times 参数：先按基线风险时间点预测，
+        # 再用 interpolate 重采样到统一时间网格（与其它生存模型口径一致）。
+        surv_df = self._model.predict_surv_df(x)
+        grid = np.asarray(self._grid, dtype=float)
+        grid_clipped = np.clip(grid, surv_df.index.min(), surv_df.index.max())
+        # 把基线时间轴上的生存函数重采样到统一网格：先并集索引再线性插值，再取网格点
+        combined_index = surv_df.index.union(pd.Index(grid_clipped))
+        surv_pred = (
+            surv_df.reindex(combined_index)
+            .interpolate(method="linear", limit_direction="both")
+            .loc[grid_clipped]
+            .to_numpy()
+            .T
+        )  # (n_samples, n_times)
         return survival_metrics(
             event_train=self._train_event,
             time_train=self._train_time,

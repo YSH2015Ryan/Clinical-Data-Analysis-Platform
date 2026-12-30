@@ -375,6 +375,8 @@ class Report(Base):
     )
     storage_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="PENDING")
+    # T-FIX：失败原因落库（此前 PDF 失败时前端只能看到 status=FAILED 而无原因）
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=False
     )

@@ -5,7 +5,8 @@ from functools import lru_cache
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_DEV_JWT_SECRET = "dev-only-insecure-secret"
+# 32+ 字节：HS256 推荐 ≥256 bit（RFC 7518 §3.2），避免 PyJWT InsecureKeyLengthWarning
+_DEV_JWT_SECRET = "dev-only-insecure-secret-32bytes-min"
 _DEV_DATABASE_URL = "postgresql+psycopg://cdap:cdap@localhost:5432/cdap"
 _DEV_REDIS_URL = "redis://localhost:6379/0"
 

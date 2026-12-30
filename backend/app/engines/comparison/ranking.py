@@ -61,6 +61,26 @@ def _metric_mean(metrics: dict[str, Any], name: str) -> float | None:
     return float(entry["mean"])
 
 
+def is_degenerate_classifier(metrics: dict[str, Any]) -> bool:
+    """检测"全预测阴性"退化分类器（T-FIX：推荐守门）。
+
+    在类别不平衡数据上，模型在默认阈值 0.5 下可能对全部样本预测阴性：
+    敏感度(recall)=0、精确率(PPV)=0、F1=0，但 AUC 仍可 >0.5、准确率很高。
+    这类模型的"预测阳性"能力为零，不能被推荐为最佳模型。
+
+    判定：recall 与 precision 均为 0（且存在这两个指标）。
+    """
+    recall = _metric_mean(metrics, "recall")
+    precision = _metric_mean(metrics, "precision")
+    sensitivity = _metric_mean(metrics, "sensitivity")
+    ppv = _metric_mean(metrics, "ppv")
+    r = recall if recall is not None else sensitivity
+    p = precision if precision is not None else ppv
+    if r is None or p is None:
+        return False
+    return r <= 1e-9 and p <= 1e-9
+
+
 def rank_models(
     task_type: str,
     rows: list[dict[str, Any]],
@@ -117,6 +137,9 @@ def rank_models(
             + w["stability"] * components["stability"]
             + w["secondary"] * components["secondary"]
         )
+        degenerate = task_type == "classification" and is_degenerate_classifier(
+            row.get("metrics") or {}
+        )
         ranked.append(
             RankedModel(
                 model_key=row["model_key"],
@@ -127,10 +150,18 @@ def rank_models(
                 primary_std=stds[i],
                 secondary_name=secondary_name,
                 secondary_mean=seconds[i],
+                extras={"degenerate": True} if degenerate else {},
             )
         )
-    # 缺主指标者沉底：先按是否缺主指标分组，再按得分/key 排序
-    ranked.sort(key=lambda m: (m.primary_mean is None, -m.score, m.model_key))
+    # 排序：缺主指标者沉底；退化分类器（全预测阴性）在有效模型中沉底；再按得分/key
+    ranked.sort(
+        key=lambda m: (
+            m.primary_mean is None,
+            bool(m.extras.get("degenerate")),
+            -m.score,
+            m.model_key,
+        )
+    )
     for idx, m in enumerate(ranked):
         m.rank = idx + 1
     return ranked
@@ -162,6 +193,12 @@ def _reason(m: RankedModel, ranked: list[RankedModel], varied: dict[str, bool]) 
     if m.primary_mean is None:
         return f"缺少主指标 {m.primary_name}，未参与加权评分"
     head = f"{m.primary_name}={m.primary_mean:.4f}±{m.primary_std:.4f}"
+    if m.extras.get("degenerate"):
+        return (
+            f"在默认阈值 0.5 下对全部样本预测阴性（敏感度=0，精确率=0），"
+            f"虽然 {head} 仍高于随机水平，但无实际预测阳性能力，不予推荐；"
+            f"建议下调分类阈值（参考 Youden 指数）或使用 PR-AUC 重新评估"
+        )
     if m.rank == 1:
         parts = [f"主指标最高（{head}）", *_merit_clauses(m, varied)]
         return "，".join(parts)
@@ -220,6 +257,13 @@ def build_recommendation(
             f" + {w['secondary']}×次级指标归一化（docs/09 §4.1）"
         ),
         "scores": [
-            {"model_key": m.model_key, "score": m.score, "components": m.components} for m in ranked
+            {
+                "model_key": m.model_key,
+                "score": m.score,
+                "components": m.components,
+                **({"degenerate": True} if m.extras.get("degenerate") else {}),
+            }
+            for m in ranked
         ],
+        "degenerate_models": [m.model_key for m in ranked if m.extras.get("degenerate")],
     }

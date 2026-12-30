@@ -24,7 +24,7 @@ dependencies = [
     "sqlalchemy~=2.0",
     "alembic~=1.13",
     "psycopg[binary]~=3.2",
-    "redis~=5.0",
+    "redis>=6.4,<9",  # kombu 5.7 的 Redis 传输要求 >=6.4（celery 5.7 拖入 kombu>=5.7.0）
     "celery~=5.4",
     "minio~=7.2",
     # 安全（PyJWT 替代 python-jose：jose 拖入 ecdsa 且 PYSEC-2026-1325 无修复版；

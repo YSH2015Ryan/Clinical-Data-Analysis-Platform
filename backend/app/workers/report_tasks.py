@@ -580,6 +580,8 @@ def generate_report(report_id: str) -> None:
         except Exception as exc:
             db.rollback()
             report.status = "FAILED"
+            # T-FIX：失败原因落库，前端可展示（此前 error 字段从未写入）
+            report.error = f"{type(exc).__name__}: {exc}"[:2000]
             db.commit()
             logger.error("report_failed", report_id=report_id, error=str(exc))
 

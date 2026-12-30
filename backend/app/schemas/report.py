@@ -22,3 +22,4 @@ class ReportOut(BaseModel):
     format: str
     template_key: str
     created_at: datetime
+    error: str | None = None  # T-FIX：FAILED 时的原因

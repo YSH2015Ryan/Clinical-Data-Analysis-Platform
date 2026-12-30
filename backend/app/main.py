@@ -1,7 +1,16 @@
 """FastAPI 入口（docs/12）。健康检查契约见 docs/14（/healthz /readyz）。"""
 
+import asyncio
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+
+# T-FIX（Windows）：psycopg3 异步驱动不能运行在 ProactorEventLoop 上。
+# 在应用导入阶段设置 SelectorEventLoop 策略，覆盖 asyncio.run()/new_event_loop()
+# 调用方（运维脚本、pytest）。uvicorn 0.30 的 Runner 不读取 policy，Windows 原生
+# 启动请用 backend/run_windows.py（显式传 loop_factory）；Docker/Linux 不受影响。
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 from fastapi import APIRouter, FastAPI
 from fastapi.responses import JSONResponse
@@ -92,7 +101,7 @@ def create_app() -> FastAPI:
         try:
             import redis.asyncio as aioredis
 
-            client = aioredis.from_url(get_settings().redis_url)  # type: ignore[no-untyped-call]
+            client = aioredis.from_url(get_settings().redis_url)
             await client.ping()
             await client.aclose()
             components["redis"] = "ok"

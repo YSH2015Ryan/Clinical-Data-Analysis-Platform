@@ -190,11 +190,17 @@ def storage_from_settings() -> StorageBackend:
 
 
 def key_from_uri(uri: str) -> str:
-    """S3 uri (s3://bucket/key) → key；local 模式 uri 即路径，key 取顶层目录起的相对部分。"""
+    """S3 uri (s3://bucket/key) → key；local 模式 uri 即路径，key 取顶层目录起的相对部分。
+
+    T-FIX（Windows）：LocalStorage.put 在 Windows 上返回反斜杠路径，此前用正斜杠
+    前缀查找会匹配失败，导致 key 被当成完整路径再次拼接（.data/storage/.data/storage/...）
+    而 worker 读不到文件。此处统一把分隔符规范化后再提取。
+    """
     if uri.startswith("s3://"):
         return uri.split("/", 3)[3]
+    normalized = uri.replace("\\", "/")
     for prefix in ("datasets/", "runs/", "reports/"):
-        idx = uri.find(prefix)
+        idx = normalized.find(prefix)
         if idx >= 0:
-            return uri[idx:]
-    return uri
+            return normalized[idx:]
+    return normalized

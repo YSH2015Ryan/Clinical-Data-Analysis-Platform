@@ -47,3 +47,10 @@ miniodata/
 # 测试产物
 .test_storage/
 .perf_storage/
+
+# Local run artifacts (Windows native run, T-FIX)
+.run/
+backend/.data/
+backend/.test_storage/
+backend/pytest-of-*/
+backend/tmp*

@@ -29,6 +29,10 @@ _MULTICLASS_MAX_UNIQUE = 10
 _TIME_NAME_HINTS = ("time", "days", "months", "years", "fu", "时间", "天数", "月", "年")
 # 标识符列名提示（全唯一 + 名含 id → 不做结局候选，小样本同样排除）
 _ID_NAME_HINTS = ("id", "编号")
+# 干预/暴露前缀：这类 0/1 列是"是否接受过某治疗"，不是结局（T-FIX 平局打破）
+_INTERVENTION_PREFIXES = ("had_", "was_", "history_of", "received_", "underwent", "on_", "treated")
+# 临床合理的阳性率窗口：过低(<3%)多为稀有标志，过高(>97%)多为"几乎人人都有"的标志列
+_PREVALENCE_WINDOW = (0.03, 0.97)
 
 
 @dataclass
@@ -36,6 +40,17 @@ class Candidate:
     column: str
     confidence: float
     reason: str
+    positive_rate: float | None = None
+
+    @property
+    def is_intervention(self) -> bool:
+        return self.column.lower().startswith(_INTERVENTION_PREFIXES)
+
+    @property
+    def prevalence_reasonable(self) -> bool:
+        return self.positive_rate is None or (
+            _PREVALENCE_WINDOW[0] <= self.positive_rate <= _PREVALENCE_WINDOW[1]
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {"column": self.column, "confidence": round(self.confidence, 2)}
@@ -73,8 +88,25 @@ def _has_hint(name: str, hints: tuple[str, ...]) -> bool:
     return any(h in lowered for h in hints)
 
 
+def _sort_key(c: Candidate) -> tuple[float, int, int, float]:
+    """多级排序键（降序）：
+    1. 语义置信度；
+    2. 非干预列优先（had_surgery 这类"是否接受治疗"列不应压过结局列）；
+    3. 阳性率在临床合理窗口内优先；
+    4. 阳性率越接近 50% 越优先（同窗口内）。
+    """
+    pr = c.positive_rate
+    closeness = 1.0 - abs(0.5 - pr) * 2 if pr is not None else 0.0
+    return (
+        c.confidence,
+        0 if c.is_intervention else 1,
+        1 if c.prevalence_reasonable else 0,
+        closeness,
+    )
+
+
 def _sorted(cands: list[Candidate]) -> list[Candidate]:
-    return sorted(cands, key=lambda c: c.confidence, reverse=True)
+    return sorted(cands, key=lambda c: (*(-x for x in _sort_key(c)), c.column))
 
 
 # T6.2:≥0.6 视为「有语义支撑」的回归候选(Label 词典 0.85+;FollowUp 派生 0.6)。
@@ -160,10 +192,18 @@ def detect_task(df: pd.DataFrame) -> TaskDetection:
         if sem.semantic == "Event" and binary and sem.confidence >= 0.85:
             event_cands.append(Candidate(col, sem.confidence, f"{sem.reason}（0/1 取值）"))
         if binary:
+            pos_rate = None
+            s_nn = s.dropna()
+            if len(s_nn):
+                pos_rate = float((s_nn == 1).sum()) / len(s_nn)
             if sem.semantic in ("Label", "Event"):
-                binary_label_cands.append(Candidate(col, sem.confidence, sem.reason))
+                binary_label_cands.append(
+                    Candidate(col, sem.confidence, sem.reason, positive_rate=pos_rate)
+                )
             elif sem.semantic is None:
-                binary_label_cands.append(Candidate(col, _GENERIC_BINARY_CONF, "0/1 二值列"))
+                binary_label_cands.append(
+                    Candidate(col, _GENERIC_BINARY_CONF, "0/1 二值列", positive_rate=pos_rate)
+                )
         elif dtype == "categorical" and 3 <= int(s.nunique()) <= _MULTICLASS_MAX_UNIQUE:
             if sem.semantic == "Label":
                 multiclass_cands.append(Candidate(col, sem.confidence, sem.reason))
@@ -263,10 +303,16 @@ def detect_task_from_profile(column_profile: list[dict[str, Any]]) -> TaskDetect
 
         # 二值/多分类/回归结局候选
         if binary:
+            pos_rate = p.get("positive_rate")
+            pos_rate_f = float(pos_rate) if pos_rate is not None else None
             if semantic in ("Label", "Event"):
-                binary_label_cands.append(Candidate(name, conf, f"{semantic} 语义"))
+                binary_label_cands.append(
+                    Candidate(name, conf, f"{semantic} 语义", positive_rate=pos_rate_f)
+                )
             elif semantic is None:
-                binary_label_cands.append(Candidate(name, _GENERIC_BINARY_CONF, "0/1 二值列"))
+                binary_label_cands.append(
+                    Candidate(name, _GENERIC_BINARY_CONF, "0/1 二值列", positive_rate=pos_rate_f)
+                )
         elif dtype == "categorical" and 3 <= unique <= _MULTICLASS_MAX_UNIQUE:
             if semantic == "Label":
                 multiclass_cands.append(Candidate(name, conf, f"Label 语义（{unique} 类）"))

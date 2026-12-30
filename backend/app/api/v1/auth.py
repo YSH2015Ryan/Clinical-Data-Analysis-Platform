@@ -59,7 +59,7 @@ async def _check_login_rate_limit(request: Request, email: str) -> None:
     try:
         import redis.asyncio as aioredis
 
-        client = aioredis.from_url(settings.redis_url)  # type: ignore[no-untyped-call]
+        client = aioredis.from_url(settings.redis_url)
         count = int(await client.incr(key))
         if count == 1:
             await client.expire(key, settings.auth_rate_window_seconds)
