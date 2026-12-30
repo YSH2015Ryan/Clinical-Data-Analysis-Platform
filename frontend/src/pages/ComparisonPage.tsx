@@ -17,6 +17,8 @@ import {
   Tag,
   Tooltip,
   Typography,
+  Checkbox,
+  Modal,
   message,
 } from "antd";
 import { useEffect, useMemo, useState } from "react";
@@ -25,6 +27,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   asGroupComparison,
   downloadFiguresZip,
+  type FigureFormat,
   downloadRunManifest,
   getComparison,
   getRun,
@@ -40,6 +43,55 @@ import { buildPanels } from "../chartOptions";
 import ChartPanel from "../components/ChartPanel";
 import LanguageSwitcher from "../components/LanguageSwitcher";
 import GroupComparisonPanel from "./GroupComparisonPanel";
+
+/** 图包导出选项对话框（P3）：追加格式 + 标签语言。PNG/SVG 始终包含。 */
+function openFigurePackageDialog(
+  runId: string,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+  currentLang: string,
+): void {
+  const extra: FigureFormat[] = [];
+  let lang: "zh" | "en" = currentLang.toLowerCase().startsWith("en") ? "en" : "zh";
+  Modal.confirm({
+    title: t("figpkg.title"),
+    width: 480,
+    content: (
+      <div>
+        <p style={{ marginBottom: 6 }}>{t("figpkg.formatsLabel")}</p>
+        {(["pdf", "eps", "tiff"] as FigureFormat[]).map((f) => (
+          <Checkbox
+            key={f}
+            defaultChecked={false}
+            style={{ display: "block", marginLeft: 0, marginBottom: 4 }}
+            onChange={(e) => {
+              const idx = extra.indexOf(f);
+              if (e.target.checked && idx < 0) extra.push(f);
+              if (!e.target.checked && idx >= 0) extra.splice(idx, 1);
+            }}
+          >
+            {t(`figpkg.${f}`)}
+          </Checkbox>
+        ))}
+        <p style={{ margin: "10px 0 6px" }}>{t("figpkg.langLabel")}</p>
+        <Checkbox
+          defaultChecked={lang === "en"}
+          onChange={(e) => {
+            lang = e.target.checked ? "en" : "zh";
+          }}
+        >
+          {t("figpkg.langEn")}
+        </Checkbox>
+        <p style={{ marginTop: 10, fontSize: 12, color: "#666" }}>{t("figpkg.note")}</p>
+      </div>
+    ),
+    okText: t("figpkg.download"),
+    cancelText: t("common.cancel"),
+    onOk: () =>
+      downloadFiguresZip(runId, { formats: extra, lang }).catch((e) =>
+        message.error((e as ApiError).message || t("comparison.figuresFailed")),
+      ),
+  });
+}
 import { RunStatusTag } from "../components/RunProgressBoard";
 import { formatNumber } from "../i18n/locale";
 
@@ -424,12 +476,7 @@ export default function ComparisonPage() {
           </Button>
           <Button
             disabled={!id || run?.status !== "COMPLETED"}
-            onClick={() =>
-              id &&
-              void downloadFiguresZip(id).catch((e) =>
-                message.error((e as ApiError).message || t("comparison.figuresFailed")),
-              )
-            }
+            onClick={() => id && openFigurePackageDialog(id, t, i18n.language)}
           >
             {t("comparison.downloadFigures")}
           </Button>

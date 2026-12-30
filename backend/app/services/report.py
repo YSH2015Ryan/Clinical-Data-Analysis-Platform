@@ -106,18 +106,34 @@ async def get_report_content(
     return content, content_type, f"report.{report.format}"
 
 
-def _zip_figures(charts: list[dict[str, Any]], *, task_type: str) -> bytes:
-    """同步：ChartAsset 列表 → zip 字节（PNG+SVG+legends.md+原始 JSON）。"""
+def _zip_figures(
+    charts: list[dict[str, Any]],
+    *,
+    task_type: str,
+    formats: tuple[str, ...] = ("png", "svg"),
+    lang: str = "zh",
+) -> bytes:
+    """同步：ChartAsset 列表 → zip 字节（PNG+SVG[+PDF/EPS/TIFF]+legends.md+原始 JSON）。
+
+    ``lang="en"``：用 DEFAULT_LABEL_MAP 把中文标签换成英文（只改显示，不改 chart_assets.json）。
+    """
     import io
     import json
     import zipfile
 
     from app.engines.reporting.chart_publication import (
+        DEFAULT_LABEL_MAP,
+        SUPPORTED_FORMATS,
         build_legends_markdown,
         render_figures,
     )
 
-    figures = render_figures(charts)
+    formats = tuple(f for f in formats if f in SUPPORTED_FORMATS) or ("png", "svg")
+    # png/svg 永远输出（legends 与前端预览依赖）；其余按请求追加
+    formats = tuple(dict.fromkeys(("png", "svg", *formats)))
+    label_map = DEFAULT_LABEL_MAP if lang == "en" else None
+
+    figures = render_figures(charts, formats=formats, label_map=label_map)
     if not figures:
         raise AppError("FIGURE_RENDER_FAILED", 500, "图表渲染失败，请查看 worker 日志")
 
@@ -135,14 +151,28 @@ def _zip_figures(charts: list[dict[str, Any]], *, task_type: str) -> bytes:
                 seen[name] = 0
             zf.writestr(f"figures/{name}.png", fig.png)
             zf.writestr(f"figures/{name}.svg", fig.svg)
-        zf.writestr("legends.md", build_legends_markdown(figures, task_type=task_type))
-        # 附上原始 ChartAsset JSON，供复现/二次绘图
+            for fmt in ("pdf", "eps", "tiff"):
+                payload = getattr(fig, fmt, None)
+                if payload:
+                    zf.writestr(f"figures/{name}.{fig.extension_for(fmt)}", payload)
+        zf.writestr(
+            "legends.md",
+            build_legends_markdown(figures, task_type=task_type, label_lang=lang),
+        )
+        # 附上原始 ChartAsset JSON（始终为原始中文标签），供复现/二次绘图
         zf.writestr("chart_assets.json", json.dumps(charts, ensure_ascii=False, indent=2))
     return buf.getvalue()
 
 
-async def build_figures_zip(db: AsyncSession, user: CurrentUser, run_id: uuid.UUID) -> bytes:
-    """期刊级图包（T-FEAT）：run 的全部 ChartAsset → 300 dpi PNG + SVG + legends.md。
+async def build_figures_zip(
+    db: AsyncSession,
+    user: CurrentUser,
+    run_id: uuid.UUID,
+    *,
+    formats: tuple[str, ...] = ("png", "svg"),
+    lang: str = "zh",
+) -> bytes:
+    """期刊级图包（T-FEAT）：run 的全部 ChartAsset → 300 dpi PNG + SVG[+PDF/EPS/TIFF] + legends.md。
 
     DB 读取在 async 侧完成，matplotlib 渲染放线程池避免阻塞事件循环。
     """
@@ -155,4 +185,7 @@ async def build_figures_zip(db: AsyncSession, user: CurrentUser, run_id: uuid.UU
     if not charts:
         raise AppError("NO_FIGURES", 400, "该运行尚无可渲染的图表（需 COMPLETED 且 compare 完成）")
     run = await get_run(db, user, run_id)
-    return await to_thread.run_sync(partial(_zip_figures, task_type=str(run.task_type)), charts)
+    return await to_thread.run_sync(
+        partial(_zip_figures, task_type=str(run.task_type), formats=formats, lang=lang),
+        charts,
+    )

@@ -1207,12 +1207,28 @@ export async function downloadRunManifest(runId: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
-/** 期刊级图包（T-FEAT）：300 dpi PNG + SVG + legends.md + 原始 ChartAsset JSON。 */
-export async function downloadFiguresZip(runId: string): Promise<void> {
+export type FigureFormat = "png" | "svg" | "pdf" | "eps" | "tiff";
+
+export interface FigurePackageOptions {
+  /** 追加格式（png/svg 始终包含） */
+  formats?: FigureFormat[];
+  /** zh=原始标签（默认）；en=英文标签映射，投英文期刊 */
+  lang?: "zh" | "en";
+}
+
+/** 期刊级图包（T-FEAT）：300 dpi PNG + SVG[+PDF/EPS/TIFF] + legends.md + 原始 ChartAsset JSON。 */
+export async function downloadFiguresZip(
+  runId: string,
+  options: FigurePackageOptions = {},
+): Promise<void> {
   const headers = new Headers();
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const resp = await fetch(`${BASE}/analysis-runs/${runId}/figures.zip`, {
+  const params = new URLSearchParams();
+  if (options.formats?.length) params.set("formats", options.formats.join(","));
+  if (options.lang === "en") params.set("lang", "en");
+  const qs = params.toString();
+  const resp = await fetch(`${BASE}/analysis-runs/${runId}/figures.zip${qs ? `?${qs}` : ""}`, {
     headers,
     credentials: "include",
   });
@@ -1221,7 +1237,8 @@ export async function downloadFiguresZip(runId: string): Promise<void> {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `cdap-figures-${runId.slice(0, 8)}.zip`;
+  const suffix = options.lang === "en" ? "-en" : "";
+  a.download = `cdap-figures-${runId.slice(0, 8)}${suffix}.zip`;
   a.click();
   URL.revokeObjectURL(url);
 }

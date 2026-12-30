@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Protocol
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -110,13 +110,27 @@ async def download_report(
 @router.get("/analysis-runs/{run_id}/figures.zip")
 async def download_figures_zip(
     run_id: uuid.UUID,
+    formats: str = Query(
+        default="png,svg",
+        description="逗号分隔：png,svg,pdf,eps,tiff（png/svg 始终包含）",
+    ),
+    lang: str = Query(default="zh", description="zh=原始标签；en=英文标签映射（投英文期刊）"),
     user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """期刊级图包（T-FEAT）：300 dpi PNG + SVG + legends.md + chart_assets.json。"""
-    payload = await report_service.build_figures_zip(db, user, run_id)
+    """期刊级图包（T-FEAT）：300 dpi PNG + SVG[+PDF/EPS/TIFF] + legends.md + chart_assets.json。
+
+    ``?formats=pdf,tiff&lang=en`` → 附带矢量 PDF 和 300 dpi TIFF，标签换英文。
+    """
+    fmts = tuple(f.strip().lower() for f in formats.split(",") if f.strip())
+    payload = await report_service.build_figures_zip(
+        db, user, run_id, formats=fmts, lang="en" if lang.lower().startswith("en") else "zh"
+    )
+    suffix = "_en" if lang.lower().startswith("en") else ""
     return Response(
         content=payload,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="cdap_figures_{run_id}.zip"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="cdap_figures_{run_id}{suffix}.zip"'
+        },
     )

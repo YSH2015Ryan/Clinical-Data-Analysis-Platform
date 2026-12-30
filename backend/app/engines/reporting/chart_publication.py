@@ -59,7 +59,9 @@ _CJK_FONT = _detect_cjk_font()
 # 关键：font.family 必须直接给字体列表（而非 family=sans-serif + sans-serif 列表），
 # matplotlib ≥3.6 只对 family 列表做逐字形回退；rcParams 的 sans-serif 列表仅在
 # 首个字体不存在时整体切换，不按字符回退（T-FIX：中文标签乱码修复）。
-_FAMILY_CHAIN = ["Arial", "Helvetica"]
+# 只放入本机实际存在的西文字体，否则 matplotlib 每次渲染都打 findfont 警告刷屏日志。
+_available_fonts = {f.name for f in font_manager.fontManager.ttflist}
+_FAMILY_CHAIN = [f for f in ("Arial", "Helvetica") if f in _available_fonts]
 if _CJK_FONT:
     _FAMILY_CHAIN.append(_CJK_FONT)
 _FAMILY_CHAIN.append("DejaVu Sans")
@@ -121,17 +123,158 @@ class PublicationFigure:
     svg: bytes
     width_in: float
     extra: dict[str, Any] = field(default_factory=dict)
+    # P3：期刊投稿常用矢量/位图格式（按需生成，None = 未请求）
+    pdf: bytes | None = None
+    eps: bytes | None = None
+    tiff: bytes | None = None
+
+    def extension_for(self, fmt: str) -> str:
+        return {"tiff": "tif"}.get(fmt, fmt)
 
 
-def _save(fig: Any) -> tuple[bytes, bytes]:
+# 期刊可接受的导出格式（png/svg 默认必出；其余按需）
+SUPPORTED_FORMATS: tuple[str, ...] = ("png", "svg", "pdf", "eps", "tiff")
+
+
+def _save(fig: Any, formats: tuple[str, ...] = ("png", "svg")) -> dict[str, bytes]:
+    """按请求格式导出；matplotlib 的 PDF/EPS 走矢量后端，TIFF 为 300 dpi 位图。"""
     import io
 
-    buf_png = io.BytesIO()
-    fig.savefig(buf_png, format="png")
-    buf_svg = io.BytesIO()
-    fig.savefig(buf_svg, format="svg")
+    out: dict[str, bytes] = {}
+    for fmt in formats:
+        if fmt not in SUPPORTED_FORMATS:
+            continue
+        buf = io.BytesIO()
+        if fmt == "tiff":
+            fig.savefig(buf, format="tiff", dpi=300, pil_kwargs={"compression": "tiff_lzw"})
+        else:
+            fig.savefig(buf, format=fmt)
+        out[fmt] = buf.getvalue()
     plt.close(fig)
-    return buf_png.getvalue(), buf_svg.getvalue()
+    return out
+
+
+# ---- 英文标签映射（P3：投英文期刊时把中文列名/分组名换为英文，只改显示不改数据）----
+
+# 常见中文临床变量名 → 英文（可被调用方的 label_map 覆盖/扩展）。
+# 翻译按"精确匹配优先，否则最长键子串替换"进行，因此复合列名（术前Barthel指数、
+# 术后首次下床时间(h)）需要各词干都在表中：术前/术后/首次/下床时间/住院天数/指数。
+DEFAULT_LABEL_MAP: dict[str, str] = {
+    # 基线
+    "年龄": "Age",
+    "性别": "Sex",
+    "男": "Male",
+    "女": "Female",
+    "BMI": "BMI",
+    "吸烟史": "Smoking history",
+    "饮酒史": "Alcohol history",
+    "高血压": "Hypertension",
+    "糖尿病": "Diabetes",
+    "高脂血症": "Hyperlipidaemia",
+    "冠心病": "Coronary artery disease",
+    "房颤": "Atrial fibrillation",
+    "既往脑卒中史": "Prior stroke",
+    "脑卒中": "Stroke",
+    "术前抗血小板药": "Pre-op antiplatelet",
+    "抗血小板药": "Antiplatelet",
+    "头颈动脉狭窄程度": "Carotid stenosis grade",
+    "狭窄程度": "Stenosis grade",
+    "轻度/中度/重度": "mild/moderate/severe",
+    "病变侧别": "Lesion side",
+    "左/右/双侧": "left/right/bilateral",
+    # 时序词干（复合列名）
+    "术前": "Pre-op ",
+    "术后": "Post-op ",
+    "出院": "Discharge ",
+    "入院": "Admission ",
+    "首次": "first ",
+    "下床时间": "ambulation time",
+    "住院天数": "hospital stay",
+    "总住院天数": "total hospital stay",
+    "手术时长": "operative time",
+    "支架数量": "stent count",
+    "使用保护伞": "protection device",
+    "术中并发症": "intraoperative complications",
+    "并发症": "complications",
+    "(有/无，注明)": " (yes/no)",
+    "(有/无)": " (yes/no)",
+    "(是/否)": " (yes/no)",
+    "(轻度/中度/重度)": " (mild/moderate/severe)",
+    "(左/右/双侧)": " (left/right/bilateral)",
+    "出院时": "Discharge ",
+    "指数": " index",
+    "Barthel": "Barthel",
+    # 分组/干预
+    "入组分组": "Study group",
+    "分组": "Group",
+    "组别": "Group",
+    "入路": "Access route",
+    "干预": "Intervention",
+    "治疗": "Treatment",
+    # 取值
+    "是": "Yes",
+    "否": "No",
+    "有": "Yes",
+    "无": "No",
+    "低": "Low",
+    "高": "High",
+    "中": "Medium",
+    "轻度": "Mild",
+    "中度": "Moderate",
+    "重度": "Severe",
+    "左": "Left",
+    "右": "Right",
+    "双侧": "Bilateral",
+    # 单位
+    "(h)": " (h)",
+    "(d)": " (d)",
+    "(min)": " (min)",
+    "(枚)": "",
+    "(kg/m²)": " (kg/m²)",
+}
+
+
+def translate_label(label: str, label_map: dict[str, str] | None) -> str:
+    """精确匹配优先；否则按最长键做子串替换（'术前Barthel指数' → 'Pre-op Barthel index'）。"""
+    if not label_map:
+        return label
+    if label in label_map:
+        return label_map[label]
+    out = label
+    for key in sorted(label_map, key=len, reverse=True):
+        if key and key in out:
+            out = out.replace(key, label_map[key])
+    return out
+
+
+def _translate_chart(chart: dict[str, Any], label_map: dict[str, str] | None) -> dict[str, Any]:
+    """深拷贝一份 ChartAsset，把 data 里的中文标签（variable/column/label/feature/level/group）
+    替换为英文；title 也翻译。不改原 chart。"""
+    if not label_map:
+        return chart
+    import copy
+
+    c = copy.deepcopy(chart)
+    _LABEL_KEYS = {"variable", "column", "label", "feature", "level", "group", "model_key", "name"}
+    data = c.get("data") or {}
+
+    def _walk(obj: Any) -> Any:
+        if isinstance(obj, dict):
+            for k, v in list(obj.items()):
+                if k in _LABEL_KEYS and isinstance(v, str):
+                    obj[k] = translate_label(v, label_map)
+                elif k in _LABEL_KEYS and isinstance(v, list):
+                    obj[k] = [translate_label(x, label_map) if isinstance(x, str) else x for x in v]
+                else:
+                    _walk(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                _walk(item)
+
+    _walk(data)
+    if isinstance(c.get("title"), str):
+        c["title"] = translate_label(c["title"], label_map)
+    return c
 
 
 def _series(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -785,17 +928,32 @@ _PREFERRED_ORDER = [
 ]
 
 
-def render_figures(charts: list[dict[str, Any]]) -> list[PublicationFigure]:
+def render_figures(
+    charts: list[dict[str, Any]],
+    *,
+    formats: tuple[str, ...] = ("png", "svg"),
+    label_map: dict[str, str] | None = None,
+) -> list[PublicationFigure]:
     """把一批 ChartAsset 渲染为期刊级图集（按惯例排序，自动编号 Fig1…）。
 
     期刊样式通过 ``plt.rc_context`` 作用域化，渲染结束后还原全局 rcParams，
     不影响同进程的报告 PNG 渲染（chart_png 使用 Noto Sans CJK 优先）。
+
+    ``formats``：SUPPORTED_FORMATS 子集（png/svg/pdf/eps/tiff）；``label_map``：
+    中文标签 → 英文（投英文期刊用），只改显示不改数据。
     """
     with plt.rc_context(_RC):  # type: ignore[arg-type]  # matplotlib 的 Literal 键签名
-        return _render_figures_inner(charts)
+        return _render_figures_inner(charts, formats=formats, label_map=label_map)
 
 
-def _render_figures_inner(charts: list[dict[str, Any]]) -> list[PublicationFigure]:
+def _render_figures_inner(
+    charts: list[dict[str, Any]],
+    *,
+    formats: tuple[str, ...] = ("png", "svg"),
+    label_map: dict[str, str] | None = None,
+) -> list[PublicationFigure]:
+    if label_map:
+        charts = [_translate_chart(c, label_map) for c in charts]
     by_kind: dict[str, list[dict[str, Any]]] = {}
     for c in charts:
         by_kind.setdefault(c.get("kind", ""), []).append(c)
@@ -860,7 +1018,7 @@ def _render_figures_inner(charts: list[dict[str, Any]]) -> list[PublicationFigur
                     plt.close(f)
                 continue  # 单图失败不阻断整包（docs/10 §5）
             for f, lg, width in rendered:
-                png, svg = _save(f)
+                saved = _save(f, formats)
                 title_zh, file_stem = _KIND_TITLES.get(kind, (kind, kind))
                 figures.append(
                     PublicationFigure(
@@ -868,10 +1026,13 @@ def _render_figures_inner(charts: list[dict[str, Any]]) -> list[PublicationFigur
                         kind=kind,
                         title_zh=title_zh,
                         legend_zh=lg,
-                        png=png,
-                        svg=svg,
+                        png=saved.get("png", b""),
+                        svg=saved.get("svg", b""),
                         width_in=width,
                         extra={"file_stem": file_stem},
+                        pdf=saved.get("pdf"),
+                        eps=saved.get("eps"),
+                        tiff=saved.get("tiff"),
                     )
                 )
     for idx, fig in enumerate(figures, start=1):
@@ -879,7 +1040,12 @@ def _render_figures_inner(charts: list[dict[str, Any]]) -> list[PublicationFigur
     return figures
 
 
-def build_legends_markdown(figures: list[PublicationFigure], *, task_type: str) -> str:
+def build_legends_markdown(
+    figures: list[PublicationFigure],
+    *,
+    task_type: str,
+    label_lang: str = "zh",
+) -> str:
     """生成 legends.md：按图序列出中英文图注，供论文 Methods/Legends 直接取用。"""
     lines = [f"# Figure Legends ({task_type})", ""]
     for f in figures:
@@ -887,7 +1053,11 @@ def build_legends_markdown(figures: list[PublicationFigure], *, task_type: str) 
         lines.append(f"## {f.figure_id}. {f.title_zh}")
         lines.append("")
         width_note = f"{f.width_in:.1f} in 宽，300 dpi"
-        lines.append(f"- 文件：`{f.figure_id}_{stem}.png` / `.svg`（{width_note}）")
+        files = [f"`{f.figure_id}_{stem}.png`", "`.svg`"]
+        for fmt in ("pdf", "eps", "tiff"):
+            if getattr(f, fmt, None):
+                files.append(f"`.{f.extension_for(fmt)}`")
+        lines.append(f"- 文件：{' / '.join(files)}（{width_note}）")
         lines.append(f"- English legend: {f.legend_zh}")
         lines.append("")
     return "\n".join(lines)
