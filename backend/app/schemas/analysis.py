@@ -6,15 +6,25 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-TaskType = Literal["survival", "classification", "regression", "time_series"]
+TaskType = Literal["survival", "classification", "regression", "time_series", "group_comparison"]
 
 
 class AnalysisRunCreate(BaseModel):
     dataset_version_id: uuid.UUID
-    task_type: TaskType
+    task_type: Literal["survival", "classification", "regression", "time_series"]
     preprocess_config: dict[str, Any]
     selected_models: list[str] = Field(min_length=1)
     model_params: dict[str, dict[str, Any]] = {}
+
+
+class GroupComparisonCreate(BaseModel):
+    """组间比较（T-FEAT）：角色可显式指定；缺省由研究设计识别引擎补齐。"""
+
+    dataset_version_id: uuid.UUID
+    group_col: str | None = None
+    outcomes: list[dict[str, Any]] | None = None  # [{column, kind, primary}]
+    baseline_cols: list[str] | None = None
+    subgroup_vars: list[str] | None = None
 
 
 class AnalysisRunOut(BaseModel):

@@ -631,6 +631,55 @@ async def auto_analysis(
         raise AppError(
             code="DRAFT_UNAVAILABLE", status=400, message="数据集尚未完成校验，无法自动分析"
         )
+
+    # T-FEAT：研究设计识别——组间比较（对照研究）优先于预测建模路由。
+    # 分组列命中 Group 语义且存在结局指标列时，不再把分组列当预测目标。
+    from app.engines.study_design import detect_study_design
+
+    design = detect_study_design(dataset.column_profile)
+    if design.design == "group_comparison":
+        from app.schemas.analysis import GroupComparisonCreate
+        from app.workers.analysis_tasks import dispatch_group_comparison
+
+        versions = await quickfix_service.list_versions(db, dataset_id)
+        if not versions:
+            raise AppError(code="DATASET_NOT_READY", status=400, message="数据集无可用版本")
+        gc_body = GroupComparisonCreate(
+            dataset_version_id=versions[0].id,
+            group_col=body.group_col or design.group_col,
+            outcomes=body.outcomes or design.outcomes,
+            baseline_cols=body.baseline_cols or design.baseline_cols,
+        )
+        run = await analysis_service.create_group_comparison_run(db, user, gc_body)
+        await audit_service.record(
+            db,
+            "analysis.auto_group_comparison",
+            user_id=user.id,
+            resource_type="analysis_run",
+            resource_id=run.id,
+            detail={"design": design.to_dict(), "dataset_id": str(dataset_id)},
+        )
+        await db.commit()
+        try:
+            run.celery_chain_id = dispatch_group_comparison(str(run.id))
+            await db.commit()
+        except Exception as exc:
+            await db.rollback()
+            run = await analysis_service.get_run(db, user, run.id)
+            run.status = "FAILED"
+            run.error = f"任务派发失败：{exc}"[:2000]
+            await db.commit()
+            raise AppError("TASK_DISPATCH_FAILED", 503, "分析任务暂时无法排队，请稍后重试") from exc
+        return AutoAnalysisResult(
+            status="created",
+            run_id=run.id,
+            task_type="group_comparison",
+            confidence=design.confidence,
+            reason=design.reason,
+            candidates={},
+            message="识别为组间比较/对照研究，已按分组列与结局指标自动创建分析。",
+        )
+
     det = detect_task_from_profile(dataset.column_profile)
     task_type = det.recommended_task
     if task_type not in ("survival", "classification", "regression"):

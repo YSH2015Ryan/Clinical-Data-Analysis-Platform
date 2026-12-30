@@ -502,6 +502,208 @@ def _render_residual(data: dict[str, Any]) -> tuple[Any, str]:
 
 
 # --------------------------------------------------------------------------- #
+# 组间比较图（T-FEAT；Love plot / 结局森林图 / 分布图 / 亚组森林图）           #
+# --------------------------------------------------------------------------- #
+
+
+def _render_love_plot(data: dict[str, Any]) -> tuple[Any, str]:
+    """Fig-B1：基线变量标准化均数差（SMD）Love plot；|SMD|>0.1 标红。"""
+    rows = list(data.get("rows") or [])
+    if not rows:
+        raise ValueError("love_plot: no rows")
+    rows = sorted(rows, key=lambda r: abs(r.get("smd") or 0.0))
+    names = [str(r["variable"]) for r in rows]
+    vals = [float(r["smd"]) if r.get("smd") is not None else 0.0 for r in rows]
+    fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, max(2.2, 0.3 * len(rows) + 0.8)))
+    colors = [PALETTE[1] if abs(v) > 0.1 else PALETTE[0] for v in vals]
+    y = np.arange(len(rows))
+    ax.barh(y, vals, color=colors, height=0.65)
+    ax.axvline(0.1, ls="--", color="grey", lw=0.8)
+    ax.axvline(-0.1, ls="--", color="grey", lw=0.8)
+    ax.set_yticks(y, names)
+    ax.set_xlabel("Standardized mean difference (SMD)")
+    ax.set_title(f"Baseline balance by group — {data.get('group_col', '')}", loc="left", fontsize=8)
+    for yi, v in zip(y, vals, strict=True):
+        ax.text(
+            v + (0.01 if v >= 0 else -0.01),
+            yi,
+            f"{v:.2f}",
+            va="center",
+            ha="left" if v >= 0 else "right",
+            fontsize=6.5,
+        )
+    legend = (
+        f"Love plot of standardized mean differences (SMD) for baseline covariates between "
+        f"{', '.join(data.get('group_levels') or ['groups'])}. Dashed lines mark the ±0.1 "
+        "equivalence bounds; bars in red indicate imbalance (|SMD| > 0.1)."
+    )
+    return fig, legend
+
+
+def _render_outcome_forest(data: dict[str, Any]) -> tuple[Any, str]:
+    """Fig-B2：每个结局的调整效应 + 95% CI（一图汇总；无调整则用未调整效应）。"""
+    rows = list(data.get("rows") or [])
+    rows = [r for r in rows if r.get("effect") is not None and r.get("ci_lower") is not None]
+    if not rows:
+        raise ValueError("outcome_forest: no rows with CI")
+    names = [str(r["column"]) for r in rows]
+    pts = [float(r["effect"]) for r in rows]
+    los = [float(r["ci_lower"]) for r in rows]
+    his = [float(r["ci_upper"]) for r in rows]
+    log_scale = bool(data.get("log_scale"))
+    fig, ax = plt.subplots(figsize=(DOUBLE_COL_IN * 0.75, max(2.0, 0.4 * len(rows) + 0.9)))
+    y = np.arange(len(rows))
+    pts_a, los_a, his_a = (np.asarray(pts), np.asarray(los), np.asarray(his))
+    ax.errorbar(
+        pts_a,
+        y,
+        xerr=[pts_a - los_a, his_a - pts_a],
+        fmt="s",
+        ms=4,
+        capsize=3,
+        lw=1.0,
+        color=PALETTE[0],
+        ecolor=PALETTE[0],
+    )
+    ax.axvline(1.0 if log_scale else 0.0, ls="--", color="grey", lw=0.8)
+    if log_scale:
+        ax.set_xscale("log")
+    ax.set_yticks(y, names)
+    ax.invert_yaxis()
+    ax.set_xlabel(data.get("x_label") or "Adjusted effect (95% CI)")
+    ax.set_title(data.get("title") or "Outcomes", loc="left", fontsize=8)
+    ax.text(
+        1.02,
+        1.0,
+        "Effect (95% CI)",
+        transform=ax.transAxes,
+        ha="left",
+        va="bottom",
+        fontsize=6.5,
+        fontweight="bold",
+    )
+    for yi, (lo, hi, pt) in enumerate(zip(los, his, pts, strict=True)):
+        ax.text(
+            1.02,
+            yi,
+            f"{pt:.2f} ({lo:.2f}–{hi:.2f})",
+            transform=ax.get_yaxis_transform(),
+            ha="left",
+            va="center",
+            fontsize=6.5,
+        )
+    legend = (
+        "Forest plot of group effect on each outcome (adjusted where available, otherwise "
+        "unadjusted) with 95% confidence intervals; the dashed line marks the null value."
+    )
+    return fig, legend
+
+
+def _render_outcome_distribution(data: dict[str, Any]) -> tuple[Any, str]:
+    """Fig-B3：每个结局的分组箱线 + 散点（多面板）。"""
+    panels = list(data.get("panels") or [])
+    if not panels:
+        raise ValueError("outcome_distribution: no panels")
+    n = len(panels)
+    ncol = 2 if n > 1 else 1
+    nrow = int(np.ceil(n / ncol))
+    fig, axes = plt.subplots(
+        nrow,
+        ncol,
+        figsize=(DOUBLE_COL_IN if n > 1 else SINGLE_COL_IN, 2.6 * nrow),
+        layout="constrained",
+        squeeze=False,
+    )
+    group_levels = data.get("group_levels") or []
+    for idx, p in enumerate(panels):
+        ax = axes[idx // ncol][idx % ncol]
+        groups = p.get("groups") or []
+        for gi, g in enumerate(groups):
+            vals = np.asarray(g.get("values") or [], dtype=float)
+            if len(vals) == 0:
+                continue
+            color = PALETTE[gi % len(PALETTE)]
+            ax.boxplot(
+                [vals],
+                positions=[gi],
+                widths=0.5,
+                showfliers=False,
+                medianprops={"color": color, "lw": 1.2},
+                boxprops={"color": color},
+                whiskerprops={"color": color},
+                capprops={"color": color},
+            )
+            rng = np.random.default_rng(0)
+            ax.scatter(
+                gi + rng.normal(0, 0.06, len(vals)), vals, s=5, alpha=0.35, color=color, lw=0
+            )
+        ax.set_xticks(range(len(groups)), [str(g.get("label")) for g in groups])
+        ax.set_ylabel(p.get("y_label") or str(p.get("column")))
+        ax.set_title(str(p.get("column")), loc="left", fontsize=7.5)
+    for idx in range(n, nrow * ncol):
+        axes[idx // ncol][idx % ncol].set_visible(False)
+    legend = (
+        f"Distribution of each outcome by study group ({', '.join(group_levels)}). Boxes show "
+        "median and interquartile range; points are individual patients (jittered)."
+    )
+    return fig, legend
+
+
+def _render_subgroup_forest(data: dict[str, Any]) -> tuple[Any, str]:
+    """Fig-B4：亚组内效应 + 95% CI + 交互 p。"""
+    rows = list(data.get("rows") or [])
+    rows = [r for r in rows if r.get("effect") is not None and r.get("ci_lower") is not None]
+    if not rows:
+        raise ValueError("subgroup_forest: no rows")
+    labels = [
+        f"{r['variable']} = {r['level']}" + (f"  [{r['outcome']}]" if r.get("outcome") else "")
+        for r in rows
+    ]
+    pts = np.asarray([float(r["effect"]) for r in rows])
+    los = np.asarray([float(r["ci_lower"]) for r in rows])
+    his = np.asarray([float(r["ci_upper"]) for r in rows])
+    log_scale = bool(data.get("log_scale"))
+    fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, max(2.2, 0.4 * len(rows) + 1.0)))
+    y = np.arange(len(rows))
+    ax.errorbar(
+        pts,
+        y,
+        xerr=[pts - los, his - pts],
+        fmt="o",
+        ms=3.5,
+        capsize=3,
+        lw=1.0,
+        color=PALETTE[0],
+        ecolor=PALETTE[0],
+    )
+    ax.axvline(1.0 if log_scale else 0.0, ls="--", color="grey", lw=0.8)
+    if log_scale:
+        ax.set_xscale("log")
+    ax.set_yticks(y, labels)
+    ax.invert_yaxis()
+    ax.set_xlabel(data.get("x_label") or "Effect (95% CI)")
+    ax.set_title(data.get("title") or "Subgroup analysis", loc="left", fontsize=8)
+    for yi, (lo, hi, pt, r) in enumerate(zip(los, his, pts, rows, strict=True)):
+        ip = r.get("interaction_p")
+        tag = f"  p_int={ip:.2f}" if isinstance(ip, float) else ""
+        ax.text(
+            1.02,
+            yi,
+            f"{pt:.2f} ({lo:.2f}–{hi:.2f}){tag}",
+            transform=ax.get_yaxis_transform(),
+            ha="left",
+            va="center",
+            fontsize=6,
+        )
+    legend = (
+        "Subgroup analysis of the primary outcome. Points are within-subgroup effects with "
+        "95% confidence intervals; p_int is the group-by-subgroup interaction p-value. "
+        "Subgroup analyses are exploratory and not corrected for multiplicity."
+    )
+    return fig, legend
+
+
+# --------------------------------------------------------------------------- #
 # 公共入口                                                                     #
 # --------------------------------------------------------------------------- #
 
@@ -518,10 +720,19 @@ _KIND_TITLES: dict[str, tuple[str, str]] = {
     "feature_importance": ("特征重要性", "Feature_importance"),
     "prediction_scatter": ("预测值-观测值散点图", "Pred_obs_scatter"),
     "residual_plot": ("残差图", "Residuals"),
+    # 组间比较（T-FEAT）
+    "love_plot": ("基线均衡性 Love 图", "Love_plot"),
+    "outcome_forest": ("结局效应森林图", "Outcome_forest"),
+    "outcome_distribution": ("结局分组分布图", "Outcome_distribution"),
+    "subgroup_forest": ("亚组分析森林图", "Subgroup_forest"),
 }
 
-# 期刊图序的惯例顺序：主结局图在前，诊断图在后
+# 期刊图序的惯例顺序：组间比较图在前（研究主结论），预测模型诊断图在后
 _PREFERRED_ORDER = [
+    "love_plot",
+    "outcome_forest",
+    "outcome_distribution",
+    "subgroup_forest",
     "km",
     "roc",
     "pr_curve",
@@ -592,6 +803,19 @@ def _render_figures_inner(charts: list[dict[str, Any]]) -> list[PublicationFigur
                     rendered = [(f, lg, SINGLE_COL_IN)]
                 elif kind == "residual_plot":
                     f, lg = _render_residual(data)
+                    rendered = [(f, lg, SINGLE_COL_IN)]
+                elif kind == "love_plot":
+                    f, lg = _render_love_plot(data)
+                    rendered = [(f, lg, SINGLE_COL_IN)]
+                elif kind == "outcome_forest":
+                    f, lg = _render_outcome_forest(data)
+                    rendered = [(f, lg, DOUBLE_COL_IN * 0.75)]
+                elif kind == "outcome_distribution":
+                    f, lg = _render_outcome_distribution(data)
+                    w = DOUBLE_COL_IN if len(data.get("panels") or []) > 1 else SINGLE_COL_IN
+                    rendered = [(f, lg, w)]
+                elif kind == "subgroup_forest":
+                    f, lg = _render_subgroup_forest(data)
                     rendered = [(f, lg, SINGLE_COL_IN)]
             except Exception:
                 for f, _, _ in rendered:

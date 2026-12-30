@@ -905,6 +905,85 @@ def dispatch_model_rerun(run_id: str, model_key: str) -> str:
     return str(result.id)
 
 
+# ---------- 组间比较（T-FEAT）----------
+
+
+@celery_app.task(name="app.workers.analysis_tasks.group_comparison_run")
+def group_comparison_run(run_id: str) -> None:
+    """组间比较单任务：读原始数据 → run_group_comparison → 写 Comparison → COMPLETED → 自动报告。
+
+    与预测任务不同，不需要 preprocess/CV chord；结果存入 Comparison 表的
+    recommendation（group_comparison 结果体）与 comparison_charts（4 张图）。
+    """
+    factory = get_sync_session_factory()
+    with factory() as db:
+        run = db.get(AnalysisRun, uuid.UUID(run_id))
+        if run is None or run.status in ("CANCELED", "FAILED"):
+            return
+        run.status = "MODELING"
+        db.commit()
+        try:
+            version = db.get(DatasetVersion, run.dataset_version_id)
+            dataset = db.get(Dataset, version.dataset_id) if version else None
+            if version is None or dataset is None:
+                raise ValueError("数据集版本不存在")
+            storage = storage_from_settings()
+            raw = storage.get(key_from_uri(version.storage_uri))
+            df = parser.parse(raw, dataset.source_type).df
+
+            from app.engines.group_comparison import run_group_comparison, to_chart_assets
+            from app.engines.study_design import detect_study_design
+
+            cfg = run.preprocess_config or {}
+            design = detect_study_design(dataset.column_profile or [], df)
+            group_col = (cfg.get("target") or {}).get("group_col") or design.group_col
+            outcomes = cfg.get("outcomes") or design.outcomes
+            baseline = cfg.get("baseline_cols") or design.baseline_cols
+            if not group_col or not outcomes:
+                raise ValueError("分组列或结局列为空，无法进行组间比较")
+
+            result = run_group_comparison(df, group_col, outcomes, baseline)
+            charts = to_chart_assets(result, df)
+            db.execute(delete(Comparison).where(Comparison.run_id == run.id))
+            db.add(
+                Comparison(
+                    run_id=run.id,
+                    ranking=[],  # 组间比较无模型排名
+                    recommendation=_sanitize_for_jsonb(
+                        {"design": "group_comparison", **result.to_dict()}
+                    ),
+                    comparison_charts=_sanitize_for_jsonb(charts),
+                )
+            )
+            run.task_detection = _sanitize_for_jsonb(design.to_dict())
+            run.status = "COMPLETED"
+            run.finished_at = func_now(db)
+            db.commit()
+            logger.info(
+                "group_comparison_completed",
+                run_id=run_id,
+                group_col=group_col,
+                n_outcomes=len(result.outcomes),
+            )
+            try:
+                _auto_generate_html_report(db, run)
+            except Exception as exc:
+                logger.error("auto_report_failed", run_id=run_id, error=str(exc))
+        except Exception as exc:
+            db.rollback()
+            run = db.get(AnalysisRun, uuid.UUID(run_id))
+            if run is not None:
+                run.status = "FAILED"
+                run.error = f"组间比较失败：{exc}"[:2000]
+                db.commit()
+            logger.error("group_comparison_failed", run_id=run_id, error=str(exc))
+
+
+def dispatch_group_comparison(run_id: str) -> str:
+    result = group_comparison_run.apply_async(args=[run_id])
+    return str(result.id)
+
+
 @celery_app.task(name="app.workers.analysis_tasks.janitor_sweep")
 def janitor_sweep() -> dict[str, int]:
     """巡检（docs/12 §3 beat 每 5min；docs/20 R1）：

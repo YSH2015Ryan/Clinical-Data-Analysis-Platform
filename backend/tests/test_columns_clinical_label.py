@@ -80,6 +80,37 @@ def test_had_surgery_has_no_semantic() -> None:
     assert recognize_semantic("had_surgery", s).semantic is None
 
 
+# ---- Group 语义（T-FEAT 组间比较）----
+
+
+def test_treatment_arm_column_is_group_not_label() -> None:
+    # 回归：入组分组(TRA/TFA) 曾因「分组」命中 Label 被当成预测目标（AUC 0.945 的因果倒置）
+    s = pd.Series(["TRA", "TFA"] * 30)
+    sem = recognize_semantic("入组分组(TRA/TFA)", s)
+    assert sem.semantic == "Group"
+    assert recognize_semantic("group", s).semantic == "Group"
+    assert recognize_semantic("treatment_arm", s).semantic == "Group"
+
+
+def test_group_requires_2_to_3_levels() -> None:
+    two = pd.Series(["A", "B"] * 20)
+    four = pd.Series(["A", "B", "C", "D"] * 10)
+    continuous = pd.Series(range(50))
+    assert recognize_semantic("group", two).semantic == "Group"
+    assert recognize_semantic("group", four).semantic is None  # >3 类更像多分类结局
+    assert recognize_semantic("group", continuous).semantic is None
+
+
+def test_history_prefix_excludes_label() -> None:
+    # 「既往脑卒中史」是基线变量：卒中 子串不应使其成为结局
+    s = _bin(200, 0.3)
+    assert recognize_semantic("既往脑卒中史", s).semantic is None
+    assert recognize_semantic("高血压病史", s).semantic is None
+    assert recognize_semantic("history_of_stroke", s).semantic is None
+    # 无病史前缀的同词仍是结局
+    assert recognize_semantic("stroke", s).semantic == "Label"
+
+
 # ---- 平局打破 ----
 
 

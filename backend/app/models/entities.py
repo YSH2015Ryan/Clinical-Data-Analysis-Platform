@@ -260,7 +260,8 @@ class AnalysisRun(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "task_type IN ('survival','classification','regression','time_series')",
+            "task_type IN ('survival','classification','regression','time_series',"
+            "'group_comparison')",
             name="ck_analysis_runs_task_type",
         ),
         CheckConstraint(

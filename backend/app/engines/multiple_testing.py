@@ -13,9 +13,14 @@ from __future__ import annotations
 import numpy as np
 from statsmodels.stats.multitest import multipletests
 
-CORRECTION_METHODS = ("bh", "bonferroni", "none")
+CORRECTION_METHODS = ("bh", "bonferroni", "holm", "none")
 
-_METHOD_LABELS = {"bh": "Benjamini–Hochberg(FDR)", "bonferroni": "Bonferroni", "none": "不校正"}
+_METHOD_LABELS = {
+    "bh": "Benjamini–Hochberg(FDR)",
+    "bonferroni": "Bonferroni",
+    "holm": "Bonferroni–Holm（逐步降）",
+    "none": "不校正",
+}
 
 # §30：选择「不校正」时必须显示的警告（固定文案）
 NO_CORRECTION_WARNING = (
@@ -43,7 +48,7 @@ def adjust_pvalues(pvalues: list[float | None], *, method: str = "bh") -> list[f
     if not valid_idx:
         return adjusted
     raw = np.array([pvalues[i] for i in valid_idx], dtype=float)
-    sm_method = "fdr_bh" if method == "bh" else "bonferroni"
+    sm_method = {"bh": "fdr_bh", "bonferroni": "bonferroni", "holm": "holm"}[method]
     corrected = multipletests(raw, method=sm_method)[1]
     for i, idx in enumerate(valid_idx):
         adjusted[idx] = float(corrected[i])

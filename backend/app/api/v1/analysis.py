@@ -27,6 +27,7 @@ from app.schemas.analysis import (
     AnalysisRunDetail,
     AnalysisRunOut,
     ComparisonResult,
+    GroupComparisonCreate,
     IterateRequest,
     IterateResponse,
     RunProgress,
@@ -70,6 +71,51 @@ async def create_analysis_run(
     except Exception as exc:
         await db.rollback()
         # 任务代理不可用时不能留下永远 PENDING 的运行。
+        run = await analysis_service.get_run(db, user, run.id)
+        run.status = "FAILED"
+        run.error = f"任务派发失败：{exc}"[:2000]
+        await db.commit()
+        raise AppError("TASK_DISPATCH_FAILED", 503, "分析任务暂时无法排队，请稍后重试") from exc
+    return AnalysisRunOut(
+        id=run.id,
+        status=run.status,
+        task_type=run.task_type,
+        created_at=run.created_at,
+        integrity=run.integrity,
+        exploratory_mode=run.exploratory_mode,
+    )
+
+
+@router.post("/analysis-runs/group-comparison", status_code=202, response_model=AnalysisRunOut)
+async def create_group_comparison(
+    body: GroupComparisonCreate,
+    user: CurrentUser = Depends(require_role("researcher")),
+    db: AsyncSession = Depends(get_db),
+) -> AnalysisRunOut:
+    """组间比较（T-FEAT）：对照研究设计——Table 1 + 组间检验 + 调整回归 + 亚组。
+
+    角色可显式指定；缺省由研究设计识别引擎自动补齐。
+    """
+    from app.workers.analysis_tasks import dispatch_group_comparison
+
+    run = await analysis_service.create_group_comparison_run(db, user, body)
+    await audit_service.record(
+        db,
+        "analysis.group_comparison",
+        user_id=user.id,
+        resource_type="analysis_run",
+        resource_id=run.id,
+        detail={
+            "group_col": run.preprocess_config.get("target", {}).get("group_col"),
+            "outcomes": run.preprocess_config.get("outcomes"),
+        },
+    )
+    await db.commit()
+    try:
+        run.celery_chain_id = dispatch_group_comparison(str(run.id))
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
         run = await analysis_service.get_run(db, user, run.id)
         run.status = "FAILED"
         run.error = f"任务派发失败：{exc}"[:2000]

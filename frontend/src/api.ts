@@ -618,7 +618,7 @@ export const DEFAULT_STEP_PARAMS: Record<StepType, Record<string, unknown>> = {
 
 // ---- 任务识别（docs/14 §3 TaskDetectionResult；docs/08 §1.3） ----
 
-export type TaskType = "survival" | "classification" | "regression";
+export type TaskType = "survival" | "classification" | "regression" | "group_comparison";
 
 export interface TaskCandidate {
   column: string;
@@ -678,6 +678,9 @@ export interface AutoAnalysisOptions {
   time_col?: string;
   event_col?: string;
   models?: string[];
+  group_col?: string;
+  outcomes?: Array<{ column: string; kind: string; primary?: boolean }>;
+  baseline_cols?: string[];
 }
 
 /** 一键自动分析：置信度足够时直接创建 run；否则返回候选供确认后重调。 */
@@ -1035,6 +1038,117 @@ export interface ChartAsset {
   title: string;
   data: Record<string, unknown>;
   image_uri: string | null;
+}
+
+// ---- 组间比较（T-FEAT；task_type = group_comparison 时 ComparisonResult.recommendation 承载） ----
+
+export interface GcGroupStats {
+  n: number;
+  mean?: number;
+  sd?: number;
+  median?: number;
+  q1?: number;
+  q3?: number;
+  events?: number;
+  rate?: number;
+}
+
+export interface GcOutcome {
+  column: string;
+  kind: "continuous" | "binary";
+  primary: boolean;
+  n_used: number;
+  group_stats: Record<string, GcGroupStats>;
+  test: string;
+  statistic: number | null;
+  p_value: number | null;
+  p_adjusted: number | null;
+  correction: string;
+  effect: { measure: string; value: number | null; ci_lower: number | null; ci_upper: number | null; label: string };
+  adjusted: {
+    measure: string;
+    effect: number;
+    ci_lower: number;
+    ci_upper: number;
+    p_value: number;
+    confounders: string[];
+    n_used: number;
+    label: string;
+  } | null;
+  adjusted_note: string | null;
+}
+
+export interface GcSubgroupLevel {
+  level: string;
+  n: number;
+  effect?: number | null;
+  ci_lower?: number | null;
+  ci_upper?: number | null;
+  p_value?: number | null;
+  note?: string;
+}
+
+export interface GcSubgroup {
+  variable: string;
+  outcome?: string;
+  levels: GcSubgroupLevel[];
+  interaction_p: number | null;
+}
+
+export interface GcSmdRow {
+  variable: string;
+  smd: number | null;
+  imbalanced: boolean;
+}
+
+export interface GroupComparisonPayload {
+  design: "group_comparison";
+  group_col: string;
+  group_levels: string[];
+  n_total: number;
+  outcomes: GcOutcome[];
+  subgroup: GcSubgroup[];
+  smd: GcSmdRow[];
+  warnings: string[];
+  baseline_cols: string[];
+  table1?: {
+    rows: Array<Record<string, unknown>>;
+    strata: Array<{ name: string; n: number }>;
+    note?: string;
+  };
+}
+
+export interface GroupComparisonCreate {
+  dataset_version_id: string;
+  group_col?: string | null;
+  outcomes?: Array<{ column: string; kind: string; primary?: boolean }> | null;
+  baseline_cols?: string[] | null;
+}
+
+export async function createGroupComparison(body: GroupComparisonCreate): Promise<AnalysisRun> {
+  return apiFetch<AnalysisRun>("/analysis-runs/group-comparison", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** 从 comparison 响应判断是否为组间比较并提取结果体。 */
+export function asGroupComparison(cmp: ComparisonResult): GroupComparisonPayload | null {
+  const rec = cmp.recommendation as unknown as Record<string, unknown>;
+  if (rec && rec.design === "group_comparison") return rec as unknown as GroupComparisonPayload;
+  return null;
+}
+
+/** 研究设计识别结果（dataset detail 的 task_detection 或 auto-analysis 返回）。 */
+export interface StudyDesignInfo {
+  design: "group_comparison" | "prediction" | "survival" | "unknown";
+  confidence: number;
+  reason: string;
+  group_col: string | null;
+  group_levels: string[];
+  outcomes: Array<{ column: string; kind: string; primary: boolean }>;
+  baseline_cols: string[];
+  warnings: string[];
 }
 
 export interface RecommendationTop {

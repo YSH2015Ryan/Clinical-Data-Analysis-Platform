@@ -131,12 +131,91 @@
 {% endif %}
 
 {% for s in sections %}
-{% if s.key == "overview" %}<p class="part">研 究 方 法</p>{% endif %}
-{% if s.key == "performance" %}<p class="part">研 究 结 果</p>{% endif %}
+{% if s.key == "gc_overview" or s.key == "overview" %}<p class="part">研 究 方 法</p>{% endif %}
+{% if s.key == "gc_outcomes" or s.key == "performance" %}<p class="part">研 究 结 果</p>{% endif %}
 {% if s.key == "clinical_interpretation" %}<p class="part">讨　　论</p>{% endif %}
 <h2>{{ s.title }}</h2>
 {% if not s.applicable %}
 <p class="na">{{ s.data.note }}</p>
+
+{% elif s.key == "gc_overview" %}
+<p>研究设计：<strong>组间比较 / 对照研究</strong>（{{ s.data.design }}）。分组变量：「{{ s.data.group_col }}」（{{ s.data.group_levels | join(" vs ") }}）。样本量：<strong>{{ s.data.n_total }}</strong> 例；分析结局 {{ s.data.n_outcomes }} 个；候选基线/混杂变量 {{ s.data.baseline_cols | length }} 个。</p>
+{% if s.data.task_detection %}
+<p class="meta">设计识别依据：{{ s.data.task_detection.reason }}（置信度 {{ '%.0f%%' | format((s.data.task_detection.confidence or 0) * 100) }}）。{% if s.data.task_detection.warnings %}提示：{{ s.data.task_detection.warnings | join("；") }}{% endif %}</p>
+{% endif %}
+{% if s.data.baseline_cols %}
+<p class="meta">基线变量：{{ s.data.baseline_cols | join("、") }}。</p>
+{% endif %}
+
+{% elif s.key == "gc_table1" %}
+{% set bt = s.data.baseline_table %}
+{% if bt and bt.rows %}
+{% call tbl("基线特征表（按组分层）") %}
+  <tr><th>特征</th>{% for st in bt.strata %}{% if st.name != "Total" %}<th>{{ st.name }} (N={{ st.n }})</th>{% endif %}{% endfor %}<th>p 值</th></tr>
+  {% for r in bt.rows %}
+  {% if r.type == "categorical_header" %}
+  <tr class="cat-header"><td>{{ r.variable }}</td>{% for st in bt.strata %}{% if st.name != "Total" %}<td></td>{% endif %}{% endfor %}<td></td></tr>
+  {% else %}
+  <tr><td>{{ r.variable }}</td>
+    {% for st in bt.strata %}{% if st.name != "Total" %}<td>{{ r["stratum_" ~ st.name] or "—" }}</td>{% endif %}{% endfor %}
+    <td>{{ r.p_value_text or "" }}</td></tr>
+  {% endif %}
+  {% endfor %}
+{% endcall %}
+{% if bt.note %}<p class="meta">{{ bt.note }}</p>{% endif %}
+{% endif %}
+{% if s.data.smd %}
+{% call tbl("组间均衡性（标准化均数差 SMD）") %}
+  <tr><th>变量</th><th>SMD</th><th>均衡性</th></tr>
+  {% for r in s.data.smd %}
+  <tr><td>{{ r.variable }}</td><td>{{ '%.3f' | format(r.smd) if r.smd is not none else '—' }}</td>
+      <td>{% if r.imbalanced %}<span style="color:#b3001b;font-weight:bold;">不均衡（|SMD|&gt;0.1）</span>{% else %}均衡{% endif %}</td></tr>
+  {% endfor %}
+{% endcall %}
+{% endif %}
+{% if s.data.love_plot and s.data.love_plot.image_b64 %}
+<figure><img class="chart" src="data:image/png;base64,{{ s.data.love_plot.image_b64 }}" alt="{{ s.data.love_plot.caption }}"/>
+<figcaption>图 {{ s.data.love_plot.fig_no }} {{ s.data.love_plot.caption }}。虚线为 ±0.1 等效界，红色条目表示组间不均衡。</figcaption></figure>
+{% endif %}
+
+{% elif s.key == "gc_outcomes" %}
+<p class="meta">{{ s.data.correction_note }}</p>
+{% call tbl("各结局组间比较") %}
+  <tr><th>结局</th><th>类型</th><th>各组描述</th><th>检验</th><th>效应量（95% CI）</th><th>p 值</th><th>校正后 p</th></tr>
+  {% for o in s.data.outcomes %}
+  <tr>
+    <td>{% if o.primary %}<strong>{{ o.column }}</strong>{% else %}{{ o.column }}{% endif %}</td>
+    <td>{% if o.kind == "continuous" %}连续{% else %}二分类{% endif %}</td>
+    <td>{% for lv, gs in o.group_stats.items() %}{{ lv }}：{% if o.kind == "continuous" %}{% if gs.median is defined and gs.q1 is defined %}中位 {{ '%.2f' | format(gs.median) }}（{{ '%.2f' | format(gs.q1) }}–{{ '%.2f' | format(gs.q3) }}）{% else %}均值 {{ '%.2f' | format(gs.mean) }} ± {{ '%.2f' | format(gs.sd) }}{% endif %}{% else %}{{ gs.events }}/{{ gs.n }}（{{ '%.1f%%' | format((gs.rate or 0) * 100) }}）{% endif %}；n={{ gs.n }}<br/>{% endfor %}</td>
+    <td>{{ o.test }}</td>
+    <td>{{ o.effect.label }}{% if o.adjusted %}<br/><span style="color:#1f4e79;">{{ o.adjusted.label }}（校正 {{ o.adjusted.confounders | length }} 个变量，n={{ o.adjusted.n_used }}）</span>{% elif o.adjusted_note %}<br/><span class="meta">{{ o.adjusted_note }}</span>{% endif %}</td>
+    <td>{% if o.get('p_value') is none %}—{% elif o.p_value < 0.001 %}&lt;0.001{% else %}{{ '%.3f' | format(o.p_value) }}{% endif %}</td>
+    <td>{% if o.get('p_adjusted') is none %}—{% elif o.p_adjusted < 0.001 %}&lt;0.001{% else %}{{ '%.3f' | format(o.p_adjusted) }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+{% endcall %}
+{% for c in s.data.charts %}
+  {% if c.image_b64 %}<figure><img class="chart" src="data:image/png;base64,{{ c.image_b64 }}" alt="{{ c.caption }}"/>
+  <figcaption>图 {{ c.fig_no }} {{ c.caption }}。误差线为 95% 置信区间；调整效应来自以分组变量为暴露、校正基线变量的回归模型。</figcaption></figure>{% endif %}
+{% endfor %}
+
+{% elif s.key == "gc_subgroup" %}
+<p class="meta">⚠ {{ s.data.note }}</p>
+{% call tbl("亚组内组间效应") %}
+  <tr><th>结局</th><th>亚组变量</th><th>层</th><th>n</th><th>效应（95% CI）</th><th>层内 p</th><th>交互 p</th></tr>
+  {% for sg in s.data.subgroup %}
+    {% for lv in sg.levels %}
+    <tr><td>{{ sg.get('outcome') or '' }}</td><td>{{ sg.variable }}</td><td>{{ lv.level }}</td><td>{{ lv.n }}</td>
+        <td>{% if lv.get('effect') is not none %}{{ '%.2f' | format(lv.effect) }}（{{ '%.2f' | format(lv.ci_lower) }}–{{ '%.2f' | format(lv.ci_upper) }}）{% elif lv.get('note') %}<span class="meta">{{ lv.note }}</span>{% else %}—{% endif %}</td>
+        <td>{% if lv.get('p_value') is not none %}{{ '%.3f' | format(lv.p_value) }}{% else %}—{% endif %}</td>
+        <td>{% if sg.get('interaction_p') is not none %}{{ '%.3f' | format(sg.interaction_p) }}{% else %}—{% endif %}</td></tr>
+    {% endfor %}
+  {% endfor %}
+{% endcall %}
+{% for c in s.data.charts %}
+  {% if c.image_b64 %}<figure><img class="chart" src="data:image/png;base64,{{ c.image_b64 }}" alt="{{ c.caption }}"/>
+  <figcaption>图 {{ c.fig_no }} {{ c.caption }}。</figcaption></figure>{% endif %}
+{% endfor %}
 
 {% elif s.key == "overview" %}
 <p>样本量：{{ s.data.n_samples }}；变量数：{{ s.data.n_features }}。

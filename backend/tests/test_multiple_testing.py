@@ -91,8 +91,15 @@ class TestScreenCorrection:
                 _classification_df(),
                 task_type="classification",
                 label_col="outcome",
-                correction="holm",
+                correction="not_a_method",
             )
+
+    def test_holm_is_accepted(self) -> None:
+        # T-FEAT：Holm 加入 CORRECTION_METHODS，screening 应接受
+        result = univariate_screen(
+            _classification_df(), task_type="classification", label_col="outcome", correction="holm"
+        )
+        assert result["correction"] == "holm"
 
 
 class TestBaselineTableCorrection:

@@ -18,6 +18,7 @@ from app.engines import parser
 from app.engines.manifest import build_manifest
 from app.engines.model_registry import ModelRegistry
 from app.engines.preprocessing import PreprocessConfig, validate_dsl
+from app.engines.study_design import detect_study_design
 from app.engines.task_detection import detect_task_from_profile
 from app.models.entities import (
     AnalysisRun,
@@ -29,7 +30,7 @@ from app.models.entities import (
     PreprocessSnapshot,
     Project,
 )
-from app.schemas.analysis import AnalysisRunCreate
+from app.schemas.analysis import AnalysisRunCreate, GroupComparisonCreate
 from app.schemas.auth import CurrentUser
 from app.services.plugins import sync_plugins_to_db
 from app.services.storage import key_from_uri, storage_from_settings
@@ -265,6 +266,91 @@ async def create_run(
         # 将管理员默认参数和本次覆盖快照进 run，后续修改插件不会改变历史结果。
         model_params=effective_params,
         task_detection=task_detection_payload,
+        created_by=user.id,
+    )
+    db.add(run)
+    await db.flush()
+    return run
+
+
+async def create_group_comparison_run(
+    db: AsyncSession,
+    user: CurrentUser,
+    body: GroupComparisonCreate,
+) -> AnalysisRun:
+    """创建组间比较 run（T-FEAT）：task_type=group_comparison，无需模型/预处理 DSL。
+
+    归属/状态/活跃 run 校验与预测任务一致；角色（分组/结局/基线）由请求体指定，
+    缺省时由 study_design 自动识别补齐。
+    """
+    version = (
+        await db.execute(select(DatasetVersion).where(DatasetVersion.id == body.dataset_version_id))
+    ).scalar_one_or_none()
+    if version is None:
+        raise not_found("dataset", str(body.dataset_version_id))
+    dataset = (
+        await db.execute(
+            select(Dataset).where(Dataset.id == version.dataset_id, Dataset.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if dataset is None:
+        raise not_found("dataset", str(body.dataset_version_id))
+    project = (
+        await db.execute(select(Project).where(Project.id == dataset.project_id))
+    ).scalar_one_or_none()
+    if project is None or project.deleted_at is not None:
+        raise not_found("dataset", str(body.dataset_version_id))
+    if user.role != "admin" and project.owner_id != user.id:
+        raise forbidden()
+    if dataset.status != "VALIDATED":
+        raise AppError(
+            "DATASET_NOT_READY", 400, f"数据集状态 {dataset.status}，须 VALIDATED 才可创建分析"
+        )
+    active = (
+        await db.execute(
+            select(func.count())
+            .select_from(AnalysisRun)
+            .join(DatasetVersion, AnalysisRun.dataset_version_id == DatasetVersion.id)
+            .where(
+                DatasetVersion.dataset_id == dataset.id,
+                AnalysisRun.status.notin_(TERMINAL_STATUSES),
+            )
+        )
+    ).scalar_one()
+    if active:
+        raise AppError("RUN_ALREADY_ACTIVE", 409, "同数据集已有进行中的分析")
+
+    # 角色：请求体优先，缺省由 study_design 识别
+    design_payload: dict[str, Any] | None = None
+    group_col = body.group_col
+    outcomes = body.outcomes
+    baseline = body.baseline_cols
+    if dataset.column_profile:
+        design = detect_study_design(dataset.column_profile)
+        design_payload = design.to_dict()
+        group_col = group_col or design.group_col
+        outcomes = outcomes or design.outcomes
+        baseline = baseline or design.baseline_cols
+    if not group_col or not outcomes:
+        raise AppError(
+            "VALIDATION_ERROR",
+            400,
+            "未能确定分组列或结局列，请在请求体中显式指定 group_col 与 outcomes",
+        )
+
+    run = AnalysisRun(
+        project_id=project.id,
+        dataset_version_id=version.id,
+        task_type="group_comparison",
+        status="PENDING",
+        preprocess_config={
+            "target": {"group_col": group_col},
+            "outcomes": list(outcomes),
+            "baseline_cols": list(baseline or []),
+        },
+        selected_models=[],
+        model_params={},
+        task_detection=design_payload,
         created_by=user.id,
     )
     db.add(run)

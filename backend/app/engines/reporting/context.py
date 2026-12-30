@@ -39,6 +39,15 @@ SECTION_TITLES: dict[str, str] = {
     "limitations": "9. 局限性",
     "checklist": "10. 报告规范自查（TRIPOD）",
     "conclusion": "11. 结论",
+    # 组间比较（T-FEAT；STROBE 风格）
+    "gc_overview": "1. 研究设计与研究对象",
+    "gc_table1": "2. 基线特征与组间均衡性",
+    "gc_outcomes": "3. 结局比较",
+    "gc_subgroup": "4. 亚组分析（探索性）",
+}
+# 预测/生存任务报告的章节序列（测试与模板据此断言完整性；组间比较章节另行路由）
+PREDICTION_SECTION_TITLES: dict[str, str] = {
+    k: v for k, v in SECTION_TITLES.items() if not k.startswith("gc_")
 }
 
 # 摘要/元信息中的任务类型中文标签（docs/10 §2 卷首）
@@ -46,6 +55,7 @@ TASK_LABELS: dict[str, str] = {
     "classification": "分类 / 风险预测",
     "regression": "回归 / 预后",
     "survival": "生存分析",
+    "group_comparison": "组间比较 / 对照研究",
 }
 
 # 可解释性图表（归第 6 章），其余对比图表归第 5 章（docs/10 §2）
@@ -147,6 +157,8 @@ def _build_abstract(
 def build_report_context(payload: dict[str, Any]) -> dict[str, Any]:
     """装配报告上下文；payload 各字段缺失时对应章节标记「不适用」。"""
     run = payload.get("run") or {}
+    if str(run.get("task_type") or "") == "group_comparison":
+        return _build_group_comparison_context(payload)
     comparison = payload.get("comparison")
     charts = (comparison or {}).get("charts") or []
     explain_charts = [c for c in charts if c.get("kind") in _EXPLAIN_KINDS]
@@ -349,6 +361,224 @@ def build_report_context(payload: dict[str, Any]) -> dict[str, Any]:
             "software": payload.get("software") or {},
             # P2-07（§55）：证据索引——报告/LLM 结论可引用的结构化证据注册表
             # （全部来自 payload 真实计算值；claim 引用不存在或不符的证据即拦截）
+            "evidence_registry": build_evidence_registry(payload),
+            "disclaimer": DISCLAIMER,
+        },
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 组间比较报告（T-FEAT；STROBE 风格）                                           #
+# --------------------------------------------------------------------------- #
+
+
+def _fmt_p(p: Any) -> str:
+    if p is None:
+        return "n/a"
+    try:
+        v = float(p)
+    except (TypeError, ValueError):
+        return str(p)
+    return "<0.001" if v < 0.001 else f"{v:.3f}"
+
+
+def _fmt_effect(o: dict[str, Any]) -> str:
+    """结局一句话效应描述（优先调整效应，注明未调整）。"""
+    adj = o.get("adjusted")
+    eff = o.get("effect") or {}
+    if adj:
+        return (
+            f"{adj['measure']}={adj['effect']:.2f}"
+            f"（95% CI {adj['ci_lower']:.2f}–{adj['ci_upper']:.2f}），"
+            f"p {_fmt_p(adj['p_value'])}，校正 {len(adj.get('confounders') or [])} 个基线变量"
+        )
+    val = eff.get("value")
+    if val is None:
+        return "效应量不可估计"
+    return (
+        f"未调整 {eff.get('measure', '效应')}={val:.2f}"
+        f"（95% CI {eff.get('ci_lower', float('nan')):.2f}"
+        f"–{eff.get('ci_upper', float('nan')):.2f}），"
+        f"p {_fmt_p(o.get('p_value'))}"
+    )
+
+
+def _build_group_comparison_context(payload: dict[str, Any]) -> dict[str, Any]:
+    run = payload.get("run") or {}
+    comparison = payload.get("comparison") or {}
+    gc = comparison.get("recommendation") or {}
+    charts = list(comparison.get("charts") or [])
+    for i, chart in enumerate(charts, start=1):
+        chart["fig_no"] = i
+        chart["caption"] = caption_for(str(chart.get("kind") or ""))
+
+    quality = payload.get("quality_report")
+    outcomes = list(gc.get("outcomes") or [])
+    smd = list(gc.get("smd") or [])
+    subgroup = list(gc.get("subgroup") or [])
+    levels = list(gc.get("group_levels") or [])
+    n_total = gc.get("n_total") or 0
+    group_col = gc.get("group_col") or ""
+
+    # 主要结局一句话结论（真实计算值）
+    primary = next((o for o in outcomes if o.get("primary")), outcomes[0] if outcomes else None)
+    conclusion_text = None
+    if primary:
+        gs = primary.get("group_stats") or {}
+        if primary.get("kind") == "continuous" and len(levels) == 2:
+            a, b = gs.get(levels[0], {}), gs.get(levels[1], {})
+            if a.get("median") is not None and b.get("median") is not None:
+                conclusion_text = (
+                    f"{levels[0]} 组「{primary['column']}」中位数 {a['median']:.2f}"
+                    f"（IQR {a.get('q1', float('nan')):.2f}–{a.get('q3', float('nan')):.2f}），"
+                    f"{levels[1]} 组 {b['median']:.2f}"
+                    f"（IQR {b.get('q1', float('nan')):.2f}–{b.get('q3', float('nan')):.2f}），"
+                    f"{primary['test']} p "
+                    f"{_fmt_p(primary.get('p_adjusted') or primary.get('p_value'))}；"
+                    f"{_fmt_effect(primary)}。"
+                )
+        elif primary.get("kind") == "binary" and len(levels) == 2:
+            a, b = gs.get(levels[0], {}), gs.get(levels[1], {})
+            conclusion_text = (
+                f"{levels[0]} 组「{primary['column']}」发生率 {a.get('rate', 0) * 100:.1f}%"
+                f"（{a.get('events', 0)}/{a.get('n', 0)}），{levels[1]} 组 "
+                f"{b.get('rate', 0) * 100:.1f}%（{b.get('events', 0)}/{b.get('n', 0)}），"
+                f"{primary['test']} p "
+                f"{_fmt_p(primary.get('p_adjusted') or primary.get('p_value'))}。"
+            )
+        if conclusion_text:
+            conclusion_text += (
+                f" 本研究为观察性组间比较（{group_col}），调整分析已校正基线差异，"
+                "结论仍需结合临床背景与混杂控制评估解读。"
+            )
+
+    abstract_results = None
+    if outcomes:
+        sig = [o for o in outcomes if (o.get("p_adjusted") or o.get("p_value") or 1.0) < 0.05]
+        abstract_results = (
+            f"共分析 {len(outcomes)} 个结局，其中 {len(sig)} 个在组间差异有统计学意义"
+            f"（校正后 p<0.05）。{('主要结局：' + _fmt_effect(primary)) if primary else ''}"
+        )
+
+    limitations: list[str] = [
+        f"本研究为观察性组间比较设计（分组变量「{group_col}」），非随机分配，"
+        "组间基线差异可能引入混杂；调整分析仅校正已测量的基线变量。",
+    ]
+    imbalanced = [s["variable"] for s in smd if s.get("imbalanced")]
+    if imbalanced:
+        limitations.append(
+            f"以下基线变量组间不均衡（|SMD|>0.1）：{', '.join(imbalanced)}；"
+            "解读组间差异时须考虑其混杂作用。"
+        )
+    if n_total and n_total < 100:
+        limitations.append(f"样本量较小（n={n_total}），亚组分析与交互检验效能有限。")
+    if subgroup:
+        limitations.append("亚组分析为探索性，未做多重比较校正，仅供假设生成。")
+    unadjusted = [o["column"] for o in outcomes if not o.get("adjusted")]
+    if unadjusted:
+        limitations.append(
+            f"以下结局未能完成多因素调整（样本/事件数不足或拟合失败），仅报告未调整效应："
+            f"{', '.join(unadjusted)}。"
+        )
+    for w in gc.get("warnings") or []:
+        if "亚组分析为探索性" in str(w):
+            continue  # 已在上面统一说明，避免重复
+        limitations.append(str(w))
+
+    sections = [
+        _section(
+            "gc_overview",
+            True,
+            {
+                "design": gc.get("design"),
+                "group_col": group_col,
+                "group_levels": levels,
+                "n_total": n_total,
+                "n_outcomes": len(outcomes),
+                "baseline_cols": gc.get("baseline_cols") or [],
+                "task_detection": payload.get("task_detection"),
+                "columns": (quality or {}).get("column_profiles") or [],
+            },
+        ),
+        _section(
+            "quality",
+            quality is not None,
+            {
+                "status": (quality or {}).get("status"),
+                "blockers": (quality or {}).get("blockers"),
+                "warnings": (quality or {}).get("warnings"),
+                "issues": (quality or {}).get("issues") or [],
+                "transform_log": payload.get("transform_log") or [],
+                "missingness": payload.get("missingness"),
+            },
+        ),
+        _section(
+            "gc_table1",
+            bool(gc.get("table1")),
+            {
+                "baseline_table": gc.get("table1"),
+                "smd": smd,
+                "love_plot": next((c for c in charts if c["kind"] == "love_plot"), None),
+            },
+        ),
+        _section(
+            "gc_outcomes",
+            bool(outcomes),
+            {
+                "outcomes": outcomes,
+                "charts": [
+                    c for c in charts if c["kind"] in ("outcome_forest", "outcome_distribution")
+                ],
+                "correction_note": (
+                    "主要结局采用 Bonferroni–Holm 校正，次要结局采用 Benjamini–Hochberg FDR 校正；"
+                    "校正后 p 值见各结局。"
+                ),
+            },
+        ),
+        _section(
+            "gc_subgroup",
+            bool(subgroup),
+            {
+                "subgroup": subgroup,
+                "charts": [c for c in charts if c["kind"] == "subgroup_forest"],
+                "note": "亚组分析为探索性，未做多重比较校正，结果仅供假设生成。",
+            },
+        ),
+        _section("limitations", True, {"items": limitations, "review": None, "ml_review": None}),
+        _section(
+            "conclusion",
+            conclusion_text is not None,
+            {"text": conclusion_text or "", "red_flag": None},
+        ),
+    ]
+
+    return {
+        "run": run,
+        "dataset": payload.get("dataset") or {},
+        "task_label": "组间比较 / 对照研究",
+        "analysis_status": compute_analysis_status(payload),
+        "abstract": {
+            "purpose": (
+                f"比较{group_col}各组（{' vs '.join(levels)}）在临床结局上的差异"
+                if levels
+                else "比较各组临床结局差异"
+            ),
+            "methods": (
+                f"纳入 {n_total} 例，按「{group_col}」分组；"
+                "连续结局按分布选用 Welch t / Mann-Whitney U，"
+                f"二分类结局选用 χ²/Fisher；效应量报告 95% CI；以 OLS/Logistic 回归校正 "
+                f"{len(gc.get('baseline_cols') or [])} 个基线变量；"
+                "主要结局 Holm 校正、次要结局 BH 校正。"
+            ),
+            "results": abstract_results,
+            "conclusion": conclusion_text,
+        },
+        "sections": sections,
+        "appendix": {
+            "input_hash": payload.get("input_hash"),
+            "preprocess_steps": [],
+            "validation": None,
+            "software": payload.get("software") or {},
             "evidence_registry": build_evidence_registry(payload),
             "disclaimer": DISCLAIMER,
         },

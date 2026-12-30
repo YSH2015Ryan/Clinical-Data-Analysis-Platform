@@ -397,7 +397,135 @@ export function buildPanels(chart: ChartAsset, t: TFunction): Panel[] {
       return [{ title: chart.title, option: scatterOption(d, t) }];
     case "residual_plot":
       return [{ title: chart.title, option: residualOption(d, t) }];
+    case "love_plot":
+      return [{ title: chart.title, option: lovePlotOption(d, t), height: 420 }];
+    case "outcome_forest":
+      return [{ title: chart.title, option: outcomeForestOption(d, t) }];
+    case "outcome_distribution":
+      return [{ title: chart.title, option: outcomeDistributionOption(d, t), height: 460 }];
+    case "subgroup_forest":
+      return [{ title: chart.title, option: subgroupForestOption(d, t), height: 420 }];
     default:
       return [];
   }
+}
+
+// ---- 组间比较（T-FEAT）----
+
+type Row = Record<string, unknown>;
+
+function rows(data: Record<string, unknown>, key = "rows"): Row[] {
+  return (Array.isArray(data[key]) ? data[key] : []) as Row[];
+}
+
+function lovePlotOption(data: Record<string, unknown>, t: TFunction): EChartsOption {
+  const rs = rows(data)
+    .filter((r) => r.smd !== null && r.smd !== undefined)
+    .sort((a, b) => Math.abs(num(a.smd)) - Math.abs(num(b.smd)));
+  const names = rs.map((r) => String(r.variable));
+  const vals = rs.map((r) => num(r.smd));
+  const maxAbs = Math.max(0.2, ...vals.map((v) => Math.abs(v))) * 1.15;
+  return {
+    tooltip: {
+      trigger: "axis",
+      formatter: (p: unknown) => {
+        const i = (p as { dataIndex: number }).dataIndex;
+        return `${names[i]}<br/>SMD = ${vals[i].toFixed(3)}`;
+      },
+    },
+    toolbox: toolbox(t),
+    grid: { left: 150 },
+    xAxis: {
+      type: "value",
+      name: "SMD",
+      min: -maxAbs,
+      max: maxAbs,
+      splitLine: { show: false },
+    },
+    yAxis: { type: "category", data: names },
+    series: [
+      {
+        type: "bar",
+        data: vals.map((v) => ({
+          value: v,
+          itemStyle: { color: Math.abs(v) > 0.1 ? "#d55e00" : "#0072b2" },
+        })),
+        barWidth: 12,
+        markLine: {
+          silent: true,
+          symbol: "none",
+          data: [{ xAxis: 0.1 }, { xAxis: -0.1 }],
+          lineStyle: { color: "#999", type: "dashed", width: 1 },
+          label: { show: false },
+        },
+      },
+    ],
+  };
+}
+
+function outcomeForestOption(data: Record<string, unknown>, t: TFunction): EChartsOption {
+  const rs = rows(data).filter((r) => r.effect !== null && r.effect !== undefined);
+  return forestOption(
+    rs.map((r) => String(r.column)),
+    rs.map((r) => num(r.ci_lower)),
+    rs.map((r) => num(r.ci_upper)),
+    rs.map((r) => num(r.effect)),
+    String(data.x_label ?? "Effect"),
+    Boolean(data.log_scale),
+    t,
+  );
+}
+
+function outcomeDistributionOption(data: Record<string, unknown>, t: TFunction): EChartsOption {
+  const panels = (Array.isArray(data.panels) ? data.panels : []) as Row[];
+  const xLabels: string[] = [];
+  const boxes: Array<[number, number, number, number, number]> = [];
+  const colors: string[] = [];
+  const palette = ["#0072b2", "#d55e00", "#009e73"];
+  panels.forEach((p) => {
+    const groups = (Array.isArray(p.groups) ? p.groups : []) as Row[];
+    groups.forEach((g, gi) => {
+      xLabels.push(`${String(p.column)}\n${String(g.label)}`);
+      const vals = (Array.isArray(g.values) ? g.values : []) as number[];
+      const s = [...vals].sort((a, b) => a - b);
+      const q = (f: number) => s[Math.min(s.length - 1, Math.floor(f * (s.length - 1)))] ?? 0;
+      boxes.push([q(0), q(0.25), q(0.5), q(0.75), q(1)]);
+      colors.push(palette[gi % palette.length]);
+    });
+  });
+  return {
+    tooltip: {
+      trigger: "item",
+      formatter: (p: unknown) => {
+        const v = (p as { value: number[] }).value;
+        return v ? `median ${v[2].toFixed(2)}<br/>IQR [${v[1].toFixed(2)}, ${v[3].toFixed(2)}]` : "";
+      },
+    },
+    toolbox: toolbox(t),
+    grid: { left: 70 },
+    xAxis: { type: "category", data: xLabels, axisLabel: { interval: 0, rotate: 20, fontSize: 10 } },
+    yAxis: { type: "value", name: t("charts.value") },
+    series: [
+      {
+        type: "boxplot",
+        data: boxes.map((b, i) => ({ value: b, itemStyle: { color: colors[i] } })),
+        boxWidth: ["25%", "45%"],
+      },
+    ],
+  };
+}
+
+function subgroupForestOption(data: Record<string, unknown>, t: TFunction): EChartsOption {
+  const rs = rows(data).filter((r) => r.effect !== null && r.effect !== undefined);
+  return forestOption(
+    rs.map((r) =>
+      `${String(r.variable)} = ${String(r.level)}` + (r.outcome ? `  [${String(r.outcome)}]` : ""),
+    ),
+    rs.map((r) => num(r.ci_lower)),
+    rs.map((r) => num(r.ci_upper)),
+    rs.map((r) => num(r.effect)),
+    String(data.x_label ?? "Effect"),
+    Boolean(data.log_scale),
+    t,
+  );
 }

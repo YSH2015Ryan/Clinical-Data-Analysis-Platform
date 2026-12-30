@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("./api", () => ({
+  asGroupComparison: () => null, // 预测任务：非组间比较
   getRun: vi.fn().mockResolvedValue({
     id: "r1",
     status: "COMPLETED",

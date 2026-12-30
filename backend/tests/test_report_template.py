@@ -5,7 +5,7 @@
 - Table 1 变量概况来自真实列画像。
 """
 
-from app.engines.reporting.context import SECTION_TITLES, build_report_context
+from app.engines.reporting.context import PREDICTION_SECTION_TITLES, build_report_context
 from app.engines.reporting.render import render_html
 
 from tests.test_report_context import _payload
@@ -28,7 +28,7 @@ class TestTemplateMandatory:
 
     def test_all_section_titles(self) -> None:
         html = _render()
-        for title in SECTION_TITLES.values():
+        for title in PREDICTION_SECTION_TITLES.values():
             assert title in html
 
     def test_real_numbers_rendered(self) -> None:

@@ -66,12 +66,23 @@ class TestWideRecommendation:
         df = pd.DataFrame(
             {
                 "x": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+                "label": ["A", "B", "A", "B", "A", "B"],
+            }
+        )
+        raw = recommend_config(df)
+        assert raw["target"].get("label_col") == "label"
+        assert "time_col" not in raw["target"] or raw["target"]["time_col"] is None
+
+    def test_group_column_is_not_a_label(self) -> None:
+        # T-FEAT：group 是分组/暴露变量（对照研究），不能被推荐为预测目标
+        df = pd.DataFrame(
+            {
+                "x": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
                 "group": ["A", "B", "A", "B", "A", "B"],
             }
         )
         raw = recommend_config(df)
-        assert raw["target"].get("label_col") == "group"
-        assert "time_col" not in raw["target"] or raw["target"]["time_col"] is None
+        assert raw["target"].get("label_col") != "group"
 
 
 class TestLongFormatRecommendation:

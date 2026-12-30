@@ -460,6 +460,12 @@ def validate(
         # 单位仅来自确定性来源（内置临床词典）；无命中留空待用户定义（§11 禁 LLM 生成）
         rr = profile["reference_range"]
         profile["unit"] = rr["unit"] if rr and rr["source"] == "domain_knowledge" else None
+        # 数值型分类列（如离散录入的评分指数）：≥95% 取值可转数值（T-FEAT 研究设计识别用）
+        if dtype != "continuous":
+            nn = s.dropna()
+            profile["numeric_like"] = bool(len(nn)) and (
+                float(pd.to_numeric(nn, errors="coerce").notna().sum()) / float(len(nn)) >= 0.95
+            )
         if dtype == "continuous":
             non_null = s_num.dropna()
             if len(non_null):

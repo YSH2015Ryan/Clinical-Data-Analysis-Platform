@@ -8,7 +8,11 @@
 import io
 
 import pytest
-from app.engines.reporting.context import DISCLAIMER, SECTION_TITLES, build_report_context
+from app.engines.reporting.context import (
+    DISCLAIMER,
+    PREDICTION_SECTION_TITLES,
+    build_report_context,
+)
 from app.engines.reporting.docx_export import context_to_docx
 from app.engines.reporting.markdown_export import html_to_markdown
 from app.engines.reporting.render import render_html
@@ -106,7 +110,7 @@ def _context_with_images() -> dict:
 class TestMarkdownExport:
     def test_sections_complete(self) -> None:
         md = html_to_markdown(render_html(_context_with_images()))
-        for title in SECTION_TITLES.values():
+        for title in PREDICTION_SECTION_TITLES.values():
             assert title in md
         assert DISCLAIMER in md
         assert "附录：可复现性信息" in md
@@ -127,7 +131,7 @@ class TestDocxExport:
     def test_sections_and_image(self) -> None:
         doc = Document(io.BytesIO(context_to_docx(_context_with_images())))
         text = "\n".join(p.text for p in doc.paragraphs)
-        for title in SECTION_TITLES.values():
+        for title in PREDICTION_SECTION_TITLES.values():
             assert title in text
         assert DISCLAIMER in text
         assert len(doc.inline_shapes) >= 1  # 图表 PNG 嵌入
@@ -170,13 +174,13 @@ class TestGenerateExportFormats:
 
         if fmt == "markdown":
             text = blob.decode("utf-8")
-            for title in SECTION_TITLES.values():
+            for title in PREDICTION_SECTION_TITLES.values():
                 assert title in text
         else:
             assert blob.startswith(ZIP_MAGIC)
             doc = Document(io.BytesIO(blob))
             text = "\n".join(p.text for p in doc.paragraphs)
-            for title in SECTION_TITLES.values():
+            for title in PREDICTION_SECTION_TITLES.values():
                 assert title in text
 
         # 幂等

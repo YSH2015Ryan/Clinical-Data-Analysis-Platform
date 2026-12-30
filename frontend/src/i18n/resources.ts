@@ -5,6 +5,7 @@ import chartsEn from "./locales/en/charts.json";
 import commonEn from "./locales/en/common.json";
 import comparisonEn from "./locales/en/comparison.json";
 import datasetEn from "./locales/en/dataset.json";
+import gcEn from "./locales/en/gc.json";
 import preparationEn from "./locales/en/preparation.json";
 import projectsEn from "./locales/en/projects.json";
 import reportsEn from "./locales/en/reports.json";
@@ -16,6 +17,7 @@ import chartsZhCN from "./locales/zh-CN/charts.json";
 import commonZhCN from "./locales/zh-CN/common.json";
 import comparisonZhCN from "./locales/zh-CN/comparison.json";
 import datasetZhCN from "./locales/zh-CN/dataset.json";
+import gcZhCN from "./locales/zh-CN/gc.json";
 import preparationZhCN from "./locales/zh-CN/preparation.json";
 import projectsZhCN from "./locales/zh-CN/projects.json";
 import reportsZhCN from "./locales/zh-CN/reports.json";
@@ -27,6 +29,7 @@ export const enResources = {
   projects: projectsEn,
   run: runEn,
   comparison: comparisonEn,
+  gc: gcEn,
   reports: reportsEn,
   charts: chartsEn,
   admin: adminEn,
@@ -40,6 +43,7 @@ export const zhCNResources = {
   projects: projectsZhCN,
   run: runZhCN,
   comparison: comparisonZhCN,
+  gc: gcZhCN,
   reports: reportsZhCN,
   charts: chartsZhCN,
   admin: adminZhCN,

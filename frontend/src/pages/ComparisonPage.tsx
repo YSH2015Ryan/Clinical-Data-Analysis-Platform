@@ -23,6 +23,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 import {
+  asGroupComparison,
   downloadFiguresZip,
   downloadRunManifest,
   getComparison,
@@ -38,6 +39,7 @@ import {
 import { buildPanels } from "../chartOptions";
 import ChartPanel from "../components/ChartPanel";
 import LanguageSwitcher from "../components/LanguageSwitcher";
+import GroupComparisonPanel from "./GroupComparisonPanel";
 import { RunStatusTag } from "../components/RunProgressBoard";
 import { formatNumber } from "../i18n/locale";
 
@@ -475,36 +477,43 @@ export default function ComparisonPage() {
       )}
 
       {cmp ? (
-        <Tabs
-          items={[
-            {
-              key: "metrics",
-              label: t("comparison.tabs.metrics"),
-              children: (
-                <>
-                  <MetricsTable cmp={cmp} />
-                  <RecommendationCards cmp={cmp} />
-                  {id && run?.status === "COMPLETED" && <IterateCard runId={id} />}
-                </>
-              ),
-            },
-            {
-              key: "charts",
-              label: t("comparison.tabs.charts"),
-              children: <ChartsGrid cmp={cmp} kinds={CHART_TAB_KINDS} />,
-            },
-            {
-              key: "explain",
-              label: t("comparison.tabs.explain"),
-              children: <ChartsGrid cmp={cmp} kinds={EXPLAIN_TAB_KINDS} />,
-            },
-            {
-              key: "models",
-              label: t("comparison.tabs.models"),
-              children: <ModelDetailCards cmp={cmp} onRerun={onRerun} rerunning={rerunning} />,
-            },
-          ]}
-        />
+        asGroupComparison(cmp) ? (
+          // T-FEAT：组间比较 / 对照研究 → 专用面板（结局比较 + SMD + 亚组 + 图）
+          <GroupComparisonPanel gc={asGroupComparison(cmp)!} charts={cmp.charts} />
+        ) : (
+          <Tabs
+            items={[
+              {
+                key: "metrics",
+                label: t("comparison.tabs.metrics"),
+                children: (
+                  <>
+                    <MetricsTable cmp={cmp} />
+                    <RecommendationCards cmp={cmp} />
+                    {id && run?.status === "COMPLETED" && <IterateCard runId={id} />}
+                  </>
+                ),
+              },
+              {
+                key: "charts",
+                label: t("comparison.tabs.charts"),
+                children: <ChartsGrid cmp={cmp} kinds={CHART_TAB_KINDS} />,
+              },
+              {
+                key: "explain",
+                label: t("comparison.tabs.explain"),
+                children: <ChartsGrid cmp={cmp} kinds={EXPLAIN_TAB_KINDS} />,
+              },
+              {
+                key: "models",
+                label: t("comparison.tabs.models"),
+                children: (
+                  <ModelDetailCards cmp={cmp} onRerun={onRerun} rerunning={rerunning} />
+                ),
+              },
+            ]}
+          />
+        )
       ) : (
         <Card>{t("comparison.loading")}</Card>
       )}

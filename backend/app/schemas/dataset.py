@@ -282,12 +282,16 @@ class AutoAnalysisRequest(BaseModel):
     time_col: str | None = None
     event_col: str | None = None
     models: list[str] | None = None  # None = 标准套餐
+    # 组间比较（识别为对照研究时生效）
+    group_col: str | None = None
+    outcomes: list[dict[str, Any]] | None = None
+    baseline_cols: list[str] | None = None
 
 
 class AutoAnalysisResult(BaseModel):
     status: Literal["created", "needs_confirmation"]
     run_id: uuid.UUID | None = None
-    task_type: Literal["survival", "classification", "regression"] | None = None
+    task_type: Literal["survival", "classification", "regression", "group_comparison"] | None = None
     confidence: float | None = None
     reason: str | None = None
     candidates: dict[str, list[dict[str, Any]]] = {}

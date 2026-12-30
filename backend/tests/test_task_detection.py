@@ -56,11 +56,20 @@ class TestClassificationBinary:
 
 
 class TestClassificationMulticlass:
-    def test_group_three_levels(self) -> None:
-        df = _df(x=[1.0, 2.0, 3.0, 4.0], group=["A", "B", "C", "A"])
+    def test_multiclass_three_levels(self) -> None:
+        # T-FEAT：group 已移至 Group 语义（对照研究的分组变量，不是结局）；
+        # 多分类结局用 label/outcome 等词或普通列名表达
+        df = _df(x=[1.0, 2.0, 3.0, 4.0], outcome_grade=["A", "B", "C", "A"])
         r = detect_task(df)
         assert r.recommended_task == "classification"
-        assert r.candidates["label_col"][0].column == "group"
+        assert r.candidates["label_col"][0].column == "outcome_grade"
+
+    def test_group_three_levels_not_a_label(self) -> None:
+        # 回归：group 列 3 类时既不是 Label（结局）也不是 Group（>3 类上限），
+        # 任务识别应返回 None 而非把分组变量当预测目标
+        df = _df(x=[1.0, 2.0, 3.0, 4.0], group=["A", "B", "C", "A"])
+        r = detect_task(df)
+        assert r.recommended_task is None
 
     def test_label_three_levels(self) -> None:
         df = _df(x=[1.0, 2.0, 3.0, 4.0], label=["低", "中", "高", "低"])

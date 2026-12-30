@@ -5,7 +5,7 @@
 """
 
 from app.engines.reporting.captions import FIGURE_CAPTIONS
-from app.engines.reporting.context import SECTION_TITLES, build_report_context
+from app.engines.reporting.context import PREDICTION_SECTION_TITLES, build_report_context
 
 
 def _payload() -> dict:
@@ -80,7 +80,7 @@ def _payload() -> dict:
 class TestSections:
     def test_all_sections_present(self) -> None:
         ctx = build_report_context(_payload())
-        assert [s["key"] for s in ctx["sections"]] == list(SECTION_TITLES)
+        assert [s["key"] for s in ctx["sections"]] == list(PREDICTION_SECTION_TITLES)
         for s in ctx["sections"]:
             assert s["title"]
             assert isinstance(s["applicable"], bool)
@@ -250,7 +250,7 @@ class TestMissingData:
                 "dataset": {"name": "x"},
             }
         )
-        assert len(ctx["sections"]) == len(SECTION_TITLES)
+        assert len(ctx["sections"]) == len(PREDICTION_SECTION_TITLES)
         assert all(
             s["applicable"] or s["data"].get("note") == "本次分析不适用" for s in ctx["sections"]
         )
