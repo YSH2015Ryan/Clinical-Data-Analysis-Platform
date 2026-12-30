@@ -140,12 +140,14 @@ class StudyDesign:
     baseline_cols: list[str] = field(default_factory=list)  # 候选混杂/基线变量
     excluded_cols: list[str] = field(default_factory=list)  # 标识符/日期等
     warnings: list[str] = field(default_factory=list)
+    n_total: int = 0  # 样本量（确认页展示；profile-only 识别时为 0）
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "design": self.design,
             "confidence": round(self.confidence, 2),
             "reason": self.reason,
+            "n_total": self.n_total,
             "group_col": self.group_col,
             "group_levels": self.group_levels,
             "outcomes": self.outcomes,
@@ -409,4 +411,6 @@ def design_from_dataframe(df: pd.DataFrame) -> StudyDesign:
                 "numeric_like": numeric_like,
             }
         )
-    return detect_study_design(profile, df)
+    design = detect_study_design(profile, df)
+    design.n_total = len(df)
+    return design

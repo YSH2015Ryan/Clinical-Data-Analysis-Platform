@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, get_registry, require_role
 from app.core.config import get_settings
 from app.core.errors import AppError, not_found
+from app.core.logging import get_logger
 from app.db import get_db
 from app.engines import parser
 from app.engines.adjustment import adjusted_association
@@ -77,6 +78,7 @@ from app.workers.preparation_tasks import run_preparation
 router = APIRouter(prefix="/projects/{project_id}/datasets", tags=["datasets"])
 dataset_router = APIRouter(prefix="/datasets", tags=["datasets"])
 preparation_router = APIRouter(prefix="/preparations", tags=["datasets"])
+logger = get_logger(__name__)
 
 
 @router.post("", status_code=202, response_model=DatasetAccepted)
@@ -641,9 +643,21 @@ async def auto_analysis(
 
     # T-FEAT：研究设计识别——组间比较（对照研究）优先于预测建模路由。
     # 分组列命中 Group 语义且存在结局指标列时，不再把分组列当预测目标。
-    from app.engines.study_design import detect_study_design
+    # 用真实 df 识别（而非仅 profile）：profile 无 n_rows/水平枚举，确认页需要分组水平和样本量。
+    from app.engines.study_design import design_from_dataframe, detect_study_design
 
     design = detect_study_design(dataset.column_profile)
+    _versions_for_design = await quickfix_service.list_versions(db, dataset_id)
+    if _versions_for_design:
+        try:
+            _v = _versions_for_design[0]
+            _raw = storage_from_settings().get(key_from_uri(str(_v.storage_uri)))
+            _df = parser.parse(_raw, dataset.source_type).df
+            design = design_from_dataframe(_df)
+        except Exception as exc:
+            logger.warning(
+                "design_detect_from_file_failed", dataset_id=str(dataset_id), error=str(exc)
+            )
     if design.design == "group_comparison":
         # T-FIX 确认模式：默认先返回识别结果让研究者确认角色，confirm=True 才创建
         if not body.confirm:

@@ -28,6 +28,21 @@ celery_app = Celery(
 celery_app.conf.update(
     task_acks_late=True,  # 长任务宕机可重投（docs/20 R1）
     worker_prefetch_multiplier=1,  # 公平调度
+    # T-FIX：Redis 不可用时 broker 的默认重试（socket_timeout=None + 无限 reconnect）
+    # 会让 API 进程里的 apply_async 阻塞事件循环数十秒甚至更久，healthz 都超时。
+    # 设定有限的连接/发送超时与重试次数，使派发快速失败（端点已有 TASK_DISPATCH_FAILED 处理）。
+    broker_connection_timeout=5,
+    broker_connection_max_retries=3,
+    broker_transport_options={
+        "socket_timeout": 5,
+        "socket_connect_timeout": 3,
+        "retry_on_timeout": False,
+        "health_check_interval": 25,
+    },
+    result_backend_transport_options={"socket_timeout": 5, "socket_connect_timeout": 3},
+    redis_socket_timeout=5,
+    redis_socket_connect_timeout=3,
+    redis_retry_on_timeout=False,
     # Phase 6 T6.5: 全局超时设置为 70 分钟（与 config.model_timeout_s 一致）
     task_time_limit=settings.model_timeout_s,
     task_soft_time_limit=settings.model_timeout_s - 60,  # 软超时比硬超时早 60s
