@@ -16,15 +16,18 @@ RUN pip install --no-cache-dir -U pip "setuptools>=83.0.0"
 WORKDIR /app
 
 # 依赖层（利用构建缓存）；PIP_INDEX_URL 可在网络受限环境覆盖为镜像源
+# T-FIX：改用带哈希的锁文件安装（--require-hashes），杜绝 pyproject 范围约束下的
+# 依赖漂移——celery 5.7 发布后 kombu 要求 redis>=6.4 而项目锁 ~=5.0，导致 worker
+# 启动即崩溃。更新依赖：uv pip compile pyproject.toml --universal --generate-hashes
+# [--extra dev] --output-file requirements*.lock.txt
 ARG PIP_INDEX_URL=https://pypi.org/simple
-COPY pyproject.toml ./
-COPY app/__init__.py ./app/__init__.py
+COPY requirements-prod.lock.txt ./
 # 先仅安装依赖（不含 dev；测试镜像用 --target dev）
-RUN pip install --no-cache-dir --index-url ${PIP_INDEX_URL} . \
-    && pip install --no-cache-dir --index-url ${PIP_INDEX_URL} alembic
+RUN pip install --no-cache-dir --index-url ${PIP_INDEX_URL} --require-hashes -r requirements-prod.lock.txt
 
 FROM base AS dev
-RUN pip install --no-cache-dir --index-url ${PIP_INDEX_URL} ".[dev]"
+COPY requirements.lock.txt ./
+RUN pip install --no-cache-dir --index-url ${PIP_INDEX_URL} --require-hashes -r requirements.lock.txt
 
 FROM base AS prod
 COPY app ./app

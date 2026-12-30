@@ -609,6 +609,13 @@ async def detect_dataset_task(
 _AUTO_ANALYSIS_MIN_CONFIDENCE = 0.6
 
 
+async def _standard_models_for(db: AsyncSession, registry: Any, task_type: str) -> list[str]:
+    """按任务类型取「标准套餐」模型（与正式创建时的套餐一致，供确认页展示）。"""
+    await plugin_service.sync_plugins_to_db(db, registry)
+    rows = await plugin_service.list_available(db, task_type)
+    return sorted(r.key for r in rows if tier_of(task_type, r.key) == "standard")
+
+
 @dataset_router.post("/{dataset_id}/auto-analysis", response_model=AutoAnalysisResult)
 async def auto_analysis(
     dataset_id: uuid.UUID,
@@ -638,6 +645,22 @@ async def auto_analysis(
 
     design = detect_study_design(dataset.column_profile)
     if design.design == "group_comparison":
+        # T-FIX 确认模式：默认先返回识别结果让研究者确认角色，confirm=True 才创建
+        if not body.confirm:
+            return AutoAnalysisResult(
+                status="needs_confirmation",
+                task_type="group_comparison",
+                confidence=design.confidence,
+                reason=design.reason,
+                candidates={},
+                message="识别为组间比较/对照研究。请确认分组列、结局与基线变量后开始分析。",
+                design=design.to_dict(),
+                group_col=body.group_col or design.group_col,
+                group_levels=design.group_levels,
+                outcomes=body.outcomes or design.outcomes,
+                baseline_cols=body.baseline_cols or design.baseline_cols,
+                proposed_models=[],
+            )
         from app.schemas.analysis import GroupComparisonCreate
         from app.workers.analysis_tasks import dispatch_group_comparison
 
@@ -689,15 +712,26 @@ async def auto_analysis(
             message=det.reason or "未能识别任务类型，请手动选择",
             details={"candidates": det.to_dict()["candidates"]},
         )
-    explicit_target = body.label_col or body.time_col or body.event_col
-    if det.confidence < _AUTO_ANALYSIS_MIN_CONFIDENCE and not explicit_target:
+    # T-FIX 确认模式：无论置信度高低，未 confirm 一律先返回识别结果。
+    # 原规则（仅置信度 <0.6 才确认）在线路错误的结局上会直接产出看似漂亮的结果。
+    if not body.confirm:
+        label_cands = det.candidates.get("label_col") or []
+        proposed_label = body.label_col or (label_cands[0].column if label_cands else None)
         return AutoAnalysisResult(
             status="needs_confirmation",
             task_type=task_type,
             confidence=det.confidence,
             reason=det.reason,
             candidates=det.to_dict()["candidates"],
-            message="未能高置信度识别结局列，请从候选中确认后再开始分析。",
+            message="请确认识别出的结局列与模型套餐后开始分析；如识别有误请从候选中选择。",
+            design=design.to_dict(),
+            group_col=None,
+            group_levels=[],
+            outcomes=[{"column": proposed_label, "kind": "auto"}] if proposed_label else [],
+            baseline_cols=design.baseline_cols,
+            proposed_models=(
+                await _standard_models_for(db, registry, task_type) if task_type else []
+            ),
         )
 
     config = await dataset_service.recommended_preprocess_dsl(db, dataset, storage_from_settings())

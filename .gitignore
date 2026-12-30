@@ -54,3 +54,5 @@ backend/.data/
 backend/.test_storage/
 backend/pytest-of-*/
 backend/tmp*
+
+backend/requirements*.lock.txt.bak

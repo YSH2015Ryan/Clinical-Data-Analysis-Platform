@@ -87,8 +87,24 @@ class TestAutoAnalysis:
         researcher: User,
         profiled_version: DatasetVersion,
     ) -> None:
+        # T-FIX 确认模式：默认不创建 run，先返回识别结果供研究者确认
         resp = await client.post(
             f"{API}/datasets/{profiled_version.dataset_id}/auto-analysis",
+            headers=_auth(researcher),
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "needs_confirmation"
+        assert body["task_type"] == "classification"
+        assert body["run_id"] is None
+        assert body["outcomes"] and body["outcomes"][0]["column"] == "readmission_30d"
+        assert "logreg" in body["proposed_models"]
+        assert body["design"]["design"] == "prediction"
+
+        # 确认后才创建
+        resp = await client.post(
+            f"{API}/datasets/{profiled_version.dataset_id}/auto-analysis",
+            json={"confirm": True},
             headers=_auth(researcher),
         )
         assert resp.status_code == 200, resp.text
@@ -117,7 +133,7 @@ class TestAutoAnalysis:
     ) -> None:
         resp = await client.post(
             f"{API}/datasets/{profiled_version.dataset_id}/auto-analysis",
-            json={"label_col": "readmission_30d", "models": ["logreg"]},
+            json={"label_col": "readmission_30d", "models": ["logreg"], "confirm": True},
             headers=_auth(researcher),
         )
         assert resp.status_code == 200, resp.text
@@ -132,7 +148,7 @@ class TestAutoAnalysis:
     ) -> None:
         resp = await client.post(
             f"{API}/datasets/{profiled_version.dataset_id}/auto-analysis",
-            json={"label_col": "readmission_30d", "models": ["not_a_model"]},
+            json={"label_col": "readmission_30d", "models": ["not_a_model"], "confirm": True},
             headers=_auth(researcher),
         )
         assert resp.status_code == 400

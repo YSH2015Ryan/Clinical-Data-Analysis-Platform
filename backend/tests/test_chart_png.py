@@ -62,4 +62,3 @@ def test_chart_to_b64_returns_data() -> None:
         "data": {"series": [{"model_key": "m", "fpr": [0, 1], "tpr": [0, 1], "auc": 0.7}]},
     }
     assert chart_to_b64(chart)  # type: ignore[arg-type]
-

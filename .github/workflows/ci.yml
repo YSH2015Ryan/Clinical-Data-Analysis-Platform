@@ -17,13 +17,23 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install
-        run: pip install ".[dev]"
+        # T-FIX：带哈希锁文件安装依赖，再以 --no-deps 安装项目本身（不触发重新解析）
+        run: |
+          pip install --require-hashes -r requirements.lock.txt
+          pip install --no-deps .
       - name: ruff
         run: ruff check app tests && ruff format --check app tests
       - name: mypy
         run: mypy
       - name: import-linter（分层纪律 docs/12 §1）
         run: lint-imports
+      - name: 锁文件与 pyproject 同步（T-FIX：防依赖漂移）
+        run: |
+          pip install uv
+          uv pip compile pyproject.toml --universal --generate-hashes --extra dev --output-file /tmp/lock-check.txt
+          diff <(grep -v '^\s*#' requirements.lock.txt | sed 's/\r$//') \
+               <(grep -v '^\s*#' /tmp/lock-check.txt | sed 's/\r$//') \
+            || { echo "::error::requirements.lock.txt 与 pyproject.toml 不同步，请运行 uv pip compile 重新生成"; exit 1; }
 
   test:
     runs-on: ubuntu-latest
@@ -49,7 +59,9 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install
-        run: pip install ".[dev]"
+        run: |
+          pip install --require-hashes -r requirements.lock.txt
+          pip install --no-deps .
       - name: 安装 Noto CJK 字体（PDF 中文嵌入测试，docs/10 §5；与 prod 镜像一致）
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: pytest + coverage
@@ -88,7 +100,9 @@ jobs:
         # 先升级 pip/setuptools：审计对象为全环境，预装版本含已知 CVE（见 docs/licenses-report.md §1）
         run: |
           pip install -U pip
-          pip install ".[dev]" pip-audit pip-licenses "setuptools>=83.0.0"
+          pip install --require-hashes -r requirements.lock.txt
+          pip install --no-deps .
+          pip install pip-audit pip-licenses "setuptools>=83.0.0"
       - name: 漏洞审计（豁免清单见 docs/licenses-report.md §1）
         run: >
           pip-audit

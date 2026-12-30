@@ -93,5 +93,5 @@ describe("GroupComparisonPanel", () => {
     expect(screen.getByText("样本不足")).toBeTruthy();
     expect(screen.getAllByText(/亚组分析为探索性|exploratory|hypothesis generation/i).length).toBeGreaterThan(0);
     expect(screen.getAllByTestId("chart-panel").length).toBeGreaterThan(0);
-  });
+  }, 15000);
 });

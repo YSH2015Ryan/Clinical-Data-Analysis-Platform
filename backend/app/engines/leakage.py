@@ -182,13 +182,17 @@ def inspect_leakage(
     prediction_time_col: str | None = None,
     feature_time_columns: dict[str, Any] | None = None,
     temporal: bool = False,
+    cv_strategy: str = "kfold",
 ) -> LeakageInspection:
     """Inspect target proxies, repeated groups and prediction-time violations.
 
     ``feature_time_columns`` contains already-resolved availability timestamps or
     comparable values. The engine does not guess clinical dates from free text.
+    ``cv_strategy`` 决定重复患者发现的严重度：group-aware 策略（group_kfold /
+    stratified_group_kfold）下降为 warning，随机策略下为 critical。
     """
     findings: list[LeakageFinding] = []
+    group_aware_cv = cv_strategy in {"group_kfold", "stratified_group_kfold", "group_shuffle_split"}
     if target_col not in df.columns:
         findings.append(
             LeakageFinding(
@@ -240,11 +244,16 @@ def inspect_leakage(
     if group_col and group_col in df.columns:
         duplicate_groups = int(df[group_col].duplicated(keep=False).sum())
         if duplicate_groups:
+            # T-FIX：有重复患者却用随机 KFold → 患者级泄漏是项目自承认的 Critical 债务。
+            # 升级为 critical 触发人工门；group-aware 策略下保留 warning。
+            severity = "warning" if group_aware_cv else "critical"
             findings.append(
                 LeakageFinding(
                     "DUPLICATE_PATIENT",
-                    "warning",
-                    "同一患者/组出现多条记录，随机切分会造成患者级泄漏风险",
+                    severity,
+                    "同一患者/组出现多条记录，随机切分会造成患者级泄漏风险"
+                    if not group_aware_cv
+                    else "同一患者/组出现多条记录（已使用 group-aware 验证）",
                     (group_col,),
                     {
                         "group_col": group_col,
@@ -252,10 +261,61 @@ def inspect_leakage(
                         "duplicate_groups": int(
                             df.loc[df[group_col].duplicated(keep=False), group_col].nunique()
                         ),
+                        "cv_strategy": cv_strategy,
                     },
-                    "使用 group-aware validation，并确认重复记录代表独立时间点还是重复录入。",
+                    "使用 group-aware validation，并确认重复记录代表独立时间点还是重复录入。"
+                    if not group_aware_cv
+                    else "确认重复记录代表独立时间点还是重复录入。",
                 )
             )
+
+    # T-FIX：未配置 group_col 时，自动探测「ID 样列」（多行共享同一取值）。
+    # 此前只认 patient_id 等固定名字；真实数据常叫「病历号」「住院号」「身份证」
+    # 或干脆是序号。随机 KFold + 重复 ID = 患者级泄漏，必须触发人工门。
+    if not group_col:
+        for col in df.columns:
+            if col == target_col:
+                continue
+            s = df[col].dropna()
+            if len(s) < 30:
+                continue
+            nunique = int(s.nunique())
+            # ID 样：取值 2–N/2 个（既非常量也非近唯一），且存在重复
+            if not (2 <= nunique <= len(s) // 2):
+                continue
+            dup_rows = int(s.duplicated(keep=False).sum())
+            if dup_rows / len(s) < 0.10:
+                continue
+            name_low = _normalized(str(col))
+            name_id_like = name_low in {
+                "patientid",
+                "subjectid",
+                "personid",
+                "患者id",
+                "患者编号",
+                "病历号",
+                "住院号",
+                "id",
+                "序号",
+            } or name_low.endswith("id")
+            # 名字像 ID 且重复比例高 → critical；否则只给 info 提示
+            if name_id_like and dup_rows / len(s) >= 0.30:
+                findings.append(
+                    LeakageFinding(
+                        "PATIENT_ID_NOT_CONFIGURED",
+                        "critical",
+                        f"检测到患者标识列 {col}（{dup_rows} 行重复），但未配置 group_col；"
+                        "随机切分会把同一患者分到训练/验证两侧",
+                        (str(col),),
+                        {
+                            "duplicate_rows": dup_rows,
+                            "unique_values": nunique,
+                            "cv_strategy": cv_strategy,
+                        },
+                        "将该列配置为 group_col 并使用 group-aware 验证（GroupKFold）。",
+                    )
+                )
+                break
 
     if temporal and not prediction_time_col:
         findings.append(
@@ -301,24 +361,125 @@ def inspect_leakage(
                     )
                 )
 
-    # An ID-like column with repeated rows is a useful warning even when the caller
-    # did not explicitly configure group_col; it never silently becomes a group key.
+    return LeakageInspection(tuple(findings))
+
+
+# ---------------------------------------------------------------------------
+# 研究设计方向性检查（T-FIX：因果倒置守门）
+# ---------------------------------------------------------------------------
+
+# 上游/干预词：目标列名命中这些词 → 目标很可能是分组/暴露，而非结局
+_UPSTREAM_TARGET_TOKENS = (
+    "分组",
+    "组别",
+    "入组",
+    "入路",
+    "干预",
+    "治疗",
+    "arm",
+    "group",
+    "treatment",
+    "cohort",
+    "arm_group",
+    "study_arm",
+)
+# 下游/结局后词：特征列名命中这些词 → 该变量在目标之后测量（时序上在下游）
+_DOWNSTREAM_FEATURE_TOKENS = (
+    "术后",
+    "出院",
+    "随访",
+    "预后",
+    "转归",
+    "结局后",
+    "post",
+    "postop",
+    "discharge",
+    "follow",
+    "final",
+    "outcome",
+    "after",
+    "post_",
+)
+# 下游变量可分数阈值：AUC 越高越说明"结局"被其下游变量决定（因果倒置）
+_DOWNSTREAM_AUC_BLOCKER = 0.90
+_DOWNSTREAM_AUC_CRITICAL = 0.80
+
+
+def _downstream_features(df: pd.DataFrame, target_col: str) -> list[str]:
+    hits = []
     for col in df.columns:
-        norm = _normalized(str(col))
-        if (
-            norm in {"patientid", "subjectid", "personid", "患者id", "患者编号"}
-            and col != group_col
-        ):
-            repeated = int(df[col].duplicated(keep=False).sum())
-            if repeated:
-                findings.append(
-                    LeakageFinding(
-                        "PATIENT_ID_NOT_CONFIGURED",
-                        "warning",
-                        f"检测到患者标识列 {col}，但未配置 group_col",
-                        (str(col),),
-                        {"duplicate_rows": repeated},
-                        "将该列配置为 group_col，避免同一患者跨训练/验证折。",
-                    )
-                )
+        if col == target_col:
+            continue
+        low = str(col).lower().replace("\n", "")
+        if any(tok in low for tok in _DOWNSTREAM_FEATURE_TOKENS):
+            hits.append(str(col))
+    return hits
+
+
+def _target_looks_upstream(target_col: str) -> bool:
+    low = str(target_col).lower().replace("\n", "")
+    return any(tok in low for tok in _UPSTREAM_TARGET_TOKENS)
+
+
+def _separability_auc(df: pd.DataFrame, target: pd.Series, features: list[str]) -> float | None:
+    """用下游特征预测目标的样本外 AUC（交叉验证，确定性 seed）。"""
+    import numpy as np
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import StratifiedKFold, cross_val_score
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    y = pd.Categorical(target).codes
+    if len(set(y)) != 2:
+        return None
+    X = df[features].copy()
+    for c in X.columns:
+        X[c] = pd.to_numeric(X[c], errors="coerce")
+    X_num = X.fillna(X.median(numeric_only=True)).to_numpy(dtype=float)
+    n_min = int(np.bincount(y).min())
+    if n_min < 10:
+        return None
+    cv = StratifiedKFold(n_splits=min(5, n_min), shuffle=True, random_state=42)
+    model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000, random_state=42))
+    try:
+        scores = cross_val_score(model, X_num, y, cv=cv, scoring="roc_auc")
+    except Exception:
+        return None
+    return float(scores.mean())
+
+
+def inspect_design_direction(
+    df: pd.DataFrame, *, target_col: str, task_type: str
+) -> LeakageInspection:
+    """检测「因果倒置」：把干预/分组变量当结局，再用术后/随访等下游变量去预测它。
+
+    这类错误不会触发 TARGET_PROXY（没有单一变量与目标完全相同），但在方法学上
+    同样致命——得到的 AUC 越高，说明用结局反推分组越成功，结论完全不可用。
+    规则：目标列名命中上游词 且 存在下游时序特征 且 下游特征对目标的 CV AUC
+    ≥ 阈值。AUC 为真实计算值。
+    """
+    findings: list[LeakageFinding] = []
+    if task_type != "classification" or target_col not in df.columns:
+        return LeakageInspection(tuple(findings))
+    if not _target_looks_upstream(target_col):
+        return LeakageInspection(tuple(findings))
+    downstream = _downstream_features(df, target_col)
+    if not downstream:
+        return LeakageInspection(tuple(findings))
+    auc = _separability_auc(df, df[target_col], downstream)
+    if auc is None or auc < _DOWNSTREAM_AUC_CRITICAL:
+        return LeakageInspection(tuple(findings))
+    severity = "blocker" if auc >= _DOWNSTREAM_AUC_BLOCKER else "critical"
+    findings.append(
+        LeakageFinding(
+            "CAUSAL_INVERSION",
+            severity,
+            f"目标列「{target_col}」疑似分组/干预变量，却被 {len(downstream)} 个术后/随访变量"
+            f"高度预测（CV AUC={auc:.3f}）：这是因果倒置，不是模型性能",
+            (target_col, *downstream),
+            {"target_col": target_col, "downstream_features": downstream, "cv_auc": round(auc, 4)},
+            "将「分组/干预」列设为暴露变量，改用组间比较研究设计（平台支持自动路由）；"
+            "或把结局改为真正的临床终点（如术后首次下床时间、住院天数）。",
+        )
+    )
     return LeakageInspection(tuple(findings))

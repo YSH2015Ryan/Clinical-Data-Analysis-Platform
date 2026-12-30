@@ -286,6 +286,10 @@ class AutoAnalysisRequest(BaseModel):
     group_col: str | None = None
     outcomes: list[dict[str, Any]] | None = None
     baseline_cols: list[str] | None = None
+    # 确认模式（T-FIX）：False（默认）只返回识别结果；True 才创建 run。
+    # 此前"置信度 ≥0.6 直接跑"在线路错误的结局列上会产出看似漂亮的结果
+    # （真实案例：分组列被当结局得到 AUC 0.945），因此改为全部确认。
+    confirm: bool = False
 
 
 class AutoAnalysisResult(BaseModel):
@@ -296,6 +300,13 @@ class AutoAnalysisResult(BaseModel):
     reason: str | None = None
     candidates: dict[str, list[dict[str, Any]]] = {}
     message: str | None = None
+    # 确认页展示用：识别出的研究设计与角色分配（T-FIX 确认模式）
+    design: dict[str, Any] | None = None
+    group_col: str | None = None
+    group_levels: list[str] = []
+    outcomes: list[dict[str, Any]] = []
+    baseline_cols: list[str] = []
+    proposed_models: list[str] = []
 
 
 class LeakageExperimentRequest(BaseModel):

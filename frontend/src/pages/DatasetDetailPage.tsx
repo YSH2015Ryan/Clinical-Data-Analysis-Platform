@@ -508,7 +508,8 @@ export default function DatasetDetailPage() {
   const { i18n, t } = useTranslation();
   const projectId = (location.state as { projectId?: string } | null)?.projectId;
 
-  // 一键自动分析（T-FEAT）：置信度不足时弹窗让研究者从候选中确认结局列
+  // 一键自动分析（T-FEAT + T-FIX 确认模式）：后端默认返回识别结果，研究者在对话框中
+  // 确认研究设计/结局/基线后，前端带 confirm=true 重发才真正创建 run。
   const handleAutoAnalyze = async (override?: AutoAnalysisOptions) => {
     if (!id) return;
     setAutoAnalyzing(true);
@@ -519,18 +520,39 @@ export default function DatasetDetailPage() {
         navigate(`/runs/${res.run_id}`);
         return;
       }
+      const isGroup = res.task_type === "group_comparison";
       const labelCands = res.candidates?.label_col ?? [];
-      const survival = res.task_type === "survival";
+      const outcomes = res.outcomes ?? [];
       Modal.confirm({
         title: t("dataset.detail.autoAnalysisConfirmTitle"),
+        width: 640,
         content: (
           <div>
-            <p>{res.message ?? res.reason}</p>
-            {survival ? (
-              <p>{t("dataset.detail.autoAnalysisSurvivalHint")}</p>
+            <p style={{ fontWeight: 600 }}>
+              {isGroup
+                ? t("dataset.detail.autoDesignGroup", {
+                    group: res.group_col ?? "",
+                    levels: (res.group_levels ?? []).join(" / "),
+                    n: res.design?.n_total ?? "",
+                  })
+                : t("dataset.detail.autoDesignPrediction")}
+            </p>
+            <p style={{ color: "#666", fontSize: 12 }}>{res.reason}</p>
+            <p style={{ marginTop: 8 }}>
+              <strong>{t("dataset.detail.autoOutcomes")}</strong>
+            </p>
+            {outcomes.length > 0 ? (
+              <ul style={{ margin: "4px 0 0 20px" }}>
+                {outcomes.map((o) => (
+                  <li key={o.column}>
+                    {o.column}
+                    {o.primary ? ` (${t("dataset.detail.autoPrimary")})` : ""}
+                  </li>
+                ))}
+              </ul>
             ) : labelCands.length > 0 ? (
               <div>
-                <p>{t("dataset.detail.autoAnalysisPickLabel")}</p>
+                <p style={{ fontSize: 12 }}>{t("dataset.detail.autoAnalysisPickLabel")}</p>
                 {labelCands.map((c) => (
                   <Button
                     key={c.column}
@@ -546,11 +568,25 @@ export default function DatasetDetailPage() {
                 ))}
               </div>
             ) : null}
+            {res.baseline_cols && res.baseline_cols.length > 0 && (
+              <>
+                <p style={{ marginTop: 8 }}>
+                  <strong>{t("dataset.detail.autoBaseline", { n: res.baseline_cols.length })}</strong>
+                </p>
+                <p style={{ fontSize: 12, color: "#555" }}>{res.baseline_cols.join("、")}</p>
+              </>
+            )}
+            {res.proposed_models && res.proposed_models.length > 0 && (
+              <p style={{ marginTop: 8, fontSize: 12 }}>
+                <strong>{t("dataset.detail.autoModels")}</strong> {res.proposed_models.join(", ")}
+              </p>
+            )}
           </div>
         ),
-        okText: t("dataset.detail.autoAnalysisUseWizard"),
-        cancelText: t("common.cancel"),
-        onOk: () => {
+        okText: t("dataset.detail.autoConfirmStart"),
+        cancelText: t("dataset.detail.autoAnalysisUseWizard"),
+        onOk: () => void handleAutoAnalyze({ ...override, confirm: true }),
+        onCancel: () => {
           if (projectId) navigate(`/projects/${projectId}/analysis/new?dataset=${id}`);
         },
       });

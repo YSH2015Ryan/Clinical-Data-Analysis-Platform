@@ -31,7 +31,7 @@ from sqlalchemy import delete, select
 from app.core.logging import get_logger
 from app.engines import parser
 from app.engines.failure import format_model_failure
-from app.engines.leakage import inspect_leakage
+from app.engines.leakage import inspect_design_direction, inspect_leakage
 from app.engines.model_registry import ModelRegistry
 from app.engines.pipeline import build_pipeline, iter_cv_splits, run_preprocess
 from app.engines.preprocessing import validate_dsl
@@ -419,7 +419,21 @@ def preprocess_run(run_id: str) -> None:
                 feature_time_columns=cfg.validation.feature_time_columns,
                 temporal=run.task_type in {"survival", "time_series"}
                 or cfg.validation.strategy == "time_series_split",
+                cv_strategy=cfg.validation.strategy,
             )
+            # T-FIX：研究设计方向性检查——把分组/干预列当结局、用术后变量反推，
+            # 不会被 TARGET_PROXY 捕获，但同样是致命的方法学错误（因果倒置）。
+            direction = inspect_design_direction(
+                df,
+                target_col=cfg.target.label_col or "",
+                task_type=run.task_type,
+            )
+            if direction.findings:
+                from dataclasses import replace as _replace
+
+                inspection = _replace(
+                    inspection, findings=(*inspection.findings, *direction.findings)
+                )
             run.integrity = inspection.to_dict()
             # updateplan §72 Critical Issue Gate：blocker 或 critical 级发现均触发人工门；
             # 用户确认「继续探索性分析」（exploratory_mode）后放行，报告强制 RED 并附固定声明。

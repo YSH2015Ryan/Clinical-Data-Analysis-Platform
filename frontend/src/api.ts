@@ -671,6 +671,13 @@ export interface AutoAnalysisResult {
   reason: string | null;
   candidates: Record<string, AutoAnalysisCandidate[]>;
   message: string | null;
+  // T-FIX 确认模式：识别结果（确认页展示）
+  design?: Record<string, unknown> | null;
+  group_col?: string | null;
+  group_levels?: string[];
+  outcomes?: Array<{ column: string; kind: string; primary?: boolean }>;
+  baseline_cols?: string[];
+  proposed_models?: string[];
 }
 
 export interface AutoAnalysisOptions {
@@ -681,6 +688,8 @@ export interface AutoAnalysisOptions {
   group_col?: string;
   outcomes?: Array<{ column: string; kind: string; primary?: boolean }>;
   baseline_cols?: string[];
+  /** 确认模式：true 才真正创建 run（默认只返回识别结果） */
+  confirm?: boolean;
 }
 
 /** 一键自动分析：置信度足够时直接创建 run；否则返回候选供确认后重调。 */
