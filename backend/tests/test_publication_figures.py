@@ -35,30 +35,75 @@ def _classification_charts() -> list[dict]:
     fpr = [0, 0.2, 0.4, 0.6, 0.8, 1]
     tpr = [0, 0.5, 0.7, 0.8, 0.9, 1]
     return [
-        {"kind": "roc", "title": "ROC", "data": {"series": [
-            {"model_key": "logreg", "fpr": fpr, "tpr": tpr, "auc": 0.75},
-            {"model_key": "rf", "fpr": fpr, "tpr": tpr, "auc": 0.70},
-        ]}},
-        {"kind": "pr_curve", "title": "PR", "data": {"series": [
-            {"model_key": "logreg", "recall": [0, 0.5, 1], "precision": [1, 0.6, 0.2],
-             "auprc": 0.4},
-        ], "prevalence": 0.12}},
-        {"kind": "calibration", "title": "Cal", "data": {"series": [
-            {"model_key": "logreg", "prob_pred": [0.1, 0.3, 0.5], "prob_true": [0.08, 0.35, 0.55]},
-        ]}},
-        {"kind": "dca", "title": "DCA", "data": {"series": [
-            {"model_key": "logreg", "thresholds": [0.1, 0.3, 0.5],
-             "net_benefit": [0.05, 0.08, 0.02]},
-        ],
-            "treat_all": {"thresholds": [0.1, 0.3, 0.5], "net_benefit": [0.02, 0.0, -0.1]},
-        }},
-        {"kind": "confusion_matrix", "title": "CM", "data": {"models": [
-            {"model_key": "logreg", "matrix": [[80, 10], [5, 15]], "labels": [0, 1]},
-        ]}},
-        {"kind": "feature_importance", "title": "FI", "data": {
-            "features": ["age", "crp", "sex"],
-            "series": [{"model_key": "logreg", "values": [0.6, 0.3, 0.1]}],
-        }},
+        {
+            "kind": "roc",
+            "title": "ROC",
+            "data": {
+                "series": [
+                    {"model_key": "logreg", "fpr": fpr, "tpr": tpr, "auc": 0.75},
+                    {"model_key": "rf", "fpr": fpr, "tpr": tpr, "auc": 0.70},
+                ]
+            },
+        },
+        {
+            "kind": "pr_curve",
+            "title": "PR",
+            "data": {
+                "series": [
+                    {
+                        "model_key": "logreg",
+                        "recall": [0, 0.5, 1],
+                        "precision": [1, 0.6, 0.2],
+                        "auprc": 0.4,
+                    },
+                ],
+                "prevalence": 0.12,
+            },
+        },
+        {
+            "kind": "calibration",
+            "title": "Cal",
+            "data": {
+                "series": [
+                    {
+                        "model_key": "logreg",
+                        "prob_pred": [0.1, 0.3, 0.5],
+                        "prob_true": [0.08, 0.35, 0.55],
+                    },
+                ]
+            },
+        },
+        {
+            "kind": "dca",
+            "title": "DCA",
+            "data": {
+                "series": [
+                    {
+                        "model_key": "logreg",
+                        "thresholds": [0.1, 0.3, 0.5],
+                        "net_benefit": [0.05, 0.08, 0.02],
+                    },
+                ],
+                "treat_all": {"thresholds": [0.1, 0.3, 0.5], "net_benefit": [0.02, 0.0, -0.1]},
+            },
+        },
+        {
+            "kind": "confusion_matrix",
+            "title": "CM",
+            "data": {
+                "models": [
+                    {"model_key": "logreg", "matrix": [[80, 10], [5, 15]], "labels": [0, 1]},
+                ]
+            },
+        },
+        {
+            "kind": "feature_importance",
+            "title": "FI",
+            "data": {
+                "features": ["age", "crp", "sex"],
+                "series": [{"model_key": "logreg", "values": [0.6, 0.3, 0.1]}],
+            },
+        },
     ]
 
 
@@ -66,7 +111,12 @@ class TestClassificationFigures:
     def test_all_six_kinds_rendered(self) -> None:
         figs = render_figures(_classification_charts())
         assert [f.kind for f in figs] == [
-            "roc", "pr_curve", "calibration", "dca", "confusion_matrix", "feature_importance",
+            "roc",
+            "pr_curve",
+            "calibration",
+            "dca",
+            "confusion_matrix",
+            "feature_importance",
         ]
 
     def test_single_column_width_and_dpi(self) -> None:
@@ -95,13 +145,26 @@ class TestClassificationFigures:
 class TestKaplanMeier:
     def _km_chart(self) -> dict:
         return {
-            "kind": "km", "title": "KM",
+            "kind": "km",
+            "title": "KM",
             "data": {
                 "series": [
-                    {"model_key": "coxph", "group": "低风险", "times": [0, 10, 20, 30],
-                     "survival": [1, 0.9, 0.8, 0.75], "n": 50, "n_events": 10},
-                    {"model_key": "coxph", "group": "高风险", "times": [0, 10, 20, 30],
-                     "survival": [1, 0.7, 0.5, 0.4], "n": 50, "n_events": 25},
+                    {
+                        "model_key": "coxph",
+                        "group": "低风险",
+                        "times": [0, 10, 20, 30],
+                        "survival": [1, 0.9, 0.8, 0.75],
+                        "n": 50,
+                        "n_events": 10,
+                    },
+                    {
+                        "model_key": "coxph",
+                        "group": "高风险",
+                        "times": [0, 10, 20, 30],
+                        "survival": [1, 0.7, 0.5, 0.4],
+                        "n": 50,
+                        "n_events": 25,
+                    },
                 ],
                 "at_risk": {
                     "times": [0, 10, 20, 30],
@@ -128,12 +191,20 @@ class TestKaplanMeier:
 
     def test_km_overall_curve_with_ci_renders(self) -> None:
         chart = {
-            "kind": "km", "title": "KM",
-            "data": {"series": [{
-                "model_key": "km", "group": "总体", "times": [0, 5, 10],
-                "survival": [1, 0.9, 0.8],
-                "ci_lower": [1, 0.85, 0.72], "ci_upper": [1, 0.95, 0.88],
-            }]},
+            "kind": "km",
+            "title": "KM",
+            "data": {
+                "series": [
+                    {
+                        "model_key": "km",
+                        "group": "总体",
+                        "times": [0, 5, 10],
+                        "survival": [1, 0.9, 0.8],
+                        "ci_lower": [1, 0.85, 0.72],
+                        "ci_upper": [1, 0.95, 0.88],
+                    }
+                ]
+            },
         }
         figs = render_figures([chart])
         assert len(figs) == 1
@@ -141,24 +212,42 @@ class TestKaplanMeier:
 
 class TestForestPlots:
     def test_cindex_forest(self) -> None:
-        chart = {"kind": "cindex_forest", "title": "C", "data": {"rows": [
-            {"model_key": "coxph", "c_index": 0.72, "ci_lower": 0.68, "ci_upper": 0.76},
-            {"model_key": "rsf", "c_index": 0.69, "ci_lower": 0.65, "ci_upper": 0.73},
-        ]}}
+        chart = {
+            "kind": "cindex_forest",
+            "title": "C",
+            "data": {
+                "rows": [
+                    {"model_key": "coxph", "c_index": 0.72, "ci_lower": 0.68, "ci_upper": 0.76},
+                    {"model_key": "rsf", "c_index": 0.69, "ci_lower": 0.65, "ci_upper": 0.73},
+                ]
+            },
+        }
         figs = render_figures([chart])
         assert len(figs) == 1
         _assert_publication_png(figs[0], SINGLE_COL_IN)
 
     def test_hr_forest_one_figure_per_model(self) -> None:
-        chart = {"kind": "hr_forest", "title": "HR", "data": {"models": [
-            {"model_key": "coxph", "rows": [
-                {"feature": "age", "hr": 1.05, "ci_lower": 1.01, "ci_upper": 1.09},
-                {"feature": "sex", "hr": 0.8, "ci_lower": 0.6, "ci_upper": 1.0},
-            ]},
-            {"model_key": "deepsurv", "rows": [
-                {"feature": "age", "hr": 1.03, "ci_lower": 1.0, "ci_upper": 1.06},
-            ]},
-        ]}}
+        chart = {
+            "kind": "hr_forest",
+            "title": "HR",
+            "data": {
+                "models": [
+                    {
+                        "model_key": "coxph",
+                        "rows": [
+                            {"feature": "age", "hr": 1.05, "ci_lower": 1.01, "ci_upper": 1.09},
+                            {"feature": "sex", "hr": 0.8, "ci_lower": 0.6, "ci_upper": 1.0},
+                        ],
+                    },
+                    {
+                        "model_key": "deepsurv",
+                        "rows": [
+                            {"feature": "age", "hr": 1.03, "ci_lower": 1.0, "ci_upper": 1.06},
+                        ],
+                    },
+                ]
+            },
+        }
         figs = render_figures([chart])
         assert len(figs) == 2  # 修复原版只取首个模型
         assert "coxph" in figs[0].legend_zh
@@ -207,12 +296,22 @@ class TestZipPackaging:
 
     def test_zip_deduplicates_same_stem(self) -> None:
         charts = [
-            {"kind": "hr_forest", "title": "HR", "data": {"models": [
-                {"model_key": "a", "rows": [{"feature": "x", "hr": 1.1, "ci_lower": 1.0,
-                                             "ci_upper": 1.2}]},
-                {"model_key": "b", "rows": [{"feature": "x", "hr": 1.2, "ci_lower": 1.0,
-                                             "ci_upper": 1.4}]},
-            ]}},
+            {
+                "kind": "hr_forest",
+                "title": "HR",
+                "data": {
+                    "models": [
+                        {
+                            "model_key": "a",
+                            "rows": [{"feature": "x", "hr": 1.1, "ci_lower": 1.0, "ci_upper": 1.2}],
+                        },
+                        {
+                            "model_key": "b",
+                            "rows": [{"feature": "x", "hr": 1.2, "ci_lower": 1.0, "ci_upper": 1.4}],
+                        },
+                    ]
+                },
+            },
         ]
         payload = _zip_figures(charts, task_type="survival")
         names = zipfile.ZipFile(io.BytesIO(payload)).namelist()

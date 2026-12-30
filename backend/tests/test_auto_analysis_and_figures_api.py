@@ -257,7 +257,8 @@ class TestReportGuards:
 
         monkeypatch.setattr(pdf_mod, "pdf_available", lambda: False)
         resp = await client.post(
-            f"{API}/reports", json={"run_id": str(uuid.uuid4()), "format": "pdf"},
+            f"{API}/reports",
+            json={"run_id": str(uuid.uuid4()), "format": "pdf"},
             headers=_auth(researcher),
         )
         assert resp.status_code == 404  # 归属/存在性校验先于 PDF 守门

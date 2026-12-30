@@ -98,6 +98,8 @@ jobs:
           --ignore-vuln PYSEC-2026-249
           --ignore-vuln PYSEC-2026-2280
           --ignore-vuln PYSEC-2026-2281
+          --ignore-vuln CVE-2026-92786
+          --ignore-vuln CVE-2026-137940
       - name: 许可证审计（新增 GPL 即失败）
         run: |
           pip-licenses --from=mixed --with-system \

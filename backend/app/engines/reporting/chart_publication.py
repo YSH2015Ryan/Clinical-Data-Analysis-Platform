@@ -199,7 +199,11 @@ def _render_dca(data: dict[str, Any]) -> tuple[Any, str]:
     treat_all = data.get("treat_all") or {}
     if treat_all:
         ax.plot(
-            treat_all["thresholds"], treat_all["net_benefit"], ls="--", color="grey", lw=0.9,
+            treat_all["thresholds"],
+            treat_all["net_benefit"],
+            ls="--",
+            color="grey",
+            lw=0.9,
             label="Treat all",
         )
     ax.axhline(0, ls=":", color="black", lw=0.8, label="Treat none")
@@ -275,8 +279,13 @@ def _render_km(data: dict[str, Any]) -> tuple[Any, str]:
         ax.step(s["times"], s["survival"], where="post", color=color, lw=1.5, label=label)
         if s.get("ci_lower") and s.get("ci_upper"):
             ax.fill_between(
-                s["times"], s["ci_lower"], s["ci_upper"], step="post",
-                color=color, alpha=0.15, lw=0,
+                s["times"],
+                s["ci_lower"],
+                s["ci_upper"],
+                step="post",
+                color=color,
+                alpha=0.15,
+                lw=0,
             )
     ax.set_ylim(0, 1.02)
     ax.set_xlim(0, None)
@@ -286,8 +295,13 @@ def _render_km(data: dict[str, Any]) -> tuple[Any, str]:
     logrank_p = (at_risk or {}).get("logrank_p")
     if logrank_p is not None:
         ax.text(
-            0.98, 0.62, f"Log-rank {_fmt_p(logrank_p)}",
-            transform=ax.transAxes, ha="right", va="top", fontsize=7,
+            0.98,
+            0.62,
+            f"Log-rank {_fmt_p(logrank_p)}",
+            transform=ax.transAxes,
+            ha="right",
+            va="top",
+            fontsize=7,
         )
 
     if at_risk and axr is not None:
@@ -333,9 +347,15 @@ def _render_forest_generic(
     y = np.arange(len(categories))
     pts = np.asarray(points, dtype=float)
     ax.errorbar(
-        pts, y,
+        pts,
+        y,
         xerr=[pts - np.asarray(lows, dtype=float), np.asarray(highs, dtype=float) - pts],
-        fmt="s", ms=4, capsize=3, lw=1.0, color=PALETTE[0], ecolor=PALETTE[0],
+        fmt="s",
+        ms=4,
+        capsize=3,
+        lw=1.0,
+        color=PALETTE[0],
+        ecolor=PALETTE[0],
     )
     if ref_line is not None:
         ax.axvline(ref_line, ls="--", color="grey", lw=0.8)
@@ -346,13 +366,24 @@ def _render_forest_generic(
     ax.set_xlabel(x_label)
     # 右侧数值列：点估计 (95% CI)，用轴坐标系定位在轴外，constrained_layout 自动留白
     ax.text(
-        1.02, 1.0, "Estimate (95% CI)", transform=ax.transAxes, ha="left", va="bottom",
-        fontsize=6.5, fontweight="bold",
+        1.02,
+        1.0,
+        "Estimate (95% CI)",
+        transform=ax.transAxes,
+        ha="left",
+        va="bottom",
+        fontsize=6.5,
+        fontweight="bold",
     )
     for yi, (lo, hi, pt) in enumerate(zip(lows, highs, points, strict=True)):
         ax.text(
-            1.02, yi, f"{pt:.3f} ({lo:.3f}–{hi:.3f})",
-            transform=ax.get_yaxis_transform(), ha="left", va="center", fontsize=6.5,
+            1.02,
+            yi,
+            f"{pt:.3f} ({lo:.3f}–{hi:.3f})",
+            transform=ax.get_yaxis_transform(),
+            ha="left",
+            va="center",
+            fontsize=6.5,
         )
     legend = (
         "Forest plot. Squares indicate point estimates; horizontal bars denote 95% confidence "
@@ -407,8 +438,13 @@ def _render_feature_importance(data: dict[str, Any]) -> tuple[Any, str]:
     y = np.arange(len(features))
     width = 0.8 / len(series)
     for i, s in enumerate(series):
-        ax.barh(y + i * width, s["values"], height=width * 0.9, color=PALETTE[i % len(PALETTE)],
-                label=str(s["model_key"]))
+        ax.barh(
+            y + i * width,
+            s["values"],
+            height=width * 0.9,
+            color=PALETTE[i % len(PALETTE)],
+            label=str(s["model_key"]),
+        )
     ax.set_yticks(y + width * (len(series) - 1) / 2, features)
     ax.invert_yaxis()
     ax.set_xlim(0, 1)
@@ -433,8 +469,9 @@ def _render_scatter(data: dict[str, Any]) -> tuple[Any, str]:
         ax.scatter(s["y_true"], s["y_pred"], s=6, alpha=0.5, color=color, label=label, lw=0)
     lo, hi = min(all_vals), max(all_vals)
     pad = (hi - lo) * 0.05
-    ax.plot([lo - pad, hi + pad], [lo - pad, hi + pad], ls="--", color="grey", lw=0.8,
-            label="Identity")
+    ax.plot(
+        [lo - pad, hi + pad], [lo - pad, hi + pad], ls="--", color="grey", lw=0.8, label="Identity"
+    )
     ax.set_xlabel("Observed value")
     ax.set_ylabel("Predicted value")
     ax.legend(loc="upper left", frameon=False)
@@ -450,8 +487,9 @@ def _render_residual(data: dict[str, Any]) -> tuple[Any, str]:
     fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, SINGLE_COL_IN * 0.8))
     for i, s in enumerate(series):
         color = PALETTE[i % len(PALETTE)]
-        ax.scatter(s["fitted"], s["residuals"], s=6, alpha=0.5, color=color,
-                   label=s["model_key"], lw=0)
+        ax.scatter(
+            s["fitted"], s["residuals"], s=6, alpha=0.5, color=color, label=s["model_key"], lw=0
+        )
     ax.axhline(0, ls="--", color="grey", lw=0.8)
     ax.set_xlabel("Fitted value")
     ax.set_ylabel("Residual")
@@ -484,8 +522,17 @@ _KIND_TITLES: dict[str, tuple[str, str]] = {
 
 # 期刊图序的惯例顺序：主结局图在前，诊断图在后
 _PREFERRED_ORDER = [
-    "km", "roc", "pr_curve", "calibration", "dca", "cindex_forest", "hr_forest",
-    "confusion_matrix", "feature_importance", "prediction_scatter", "residual_plot",
+    "km",
+    "roc",
+    "pr_curve",
+    "calibration",
+    "dca",
+    "cindex_forest",
+    "hr_forest",
+    "confusion_matrix",
+    "feature_importance",
+    "prediction_scatter",
+    "residual_plot",
 ]
 
 

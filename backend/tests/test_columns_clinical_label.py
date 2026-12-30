@@ -134,12 +134,32 @@ def test_detect_task_from_profile_uses_positive_rate() -> None:
     from app.engines.task_detection import detect_task_from_profile
 
     profile = [
-        {"name": "age", "inferred_type": "continuous", "semantic": "Age", "unique": 200,
-         "min": 30, "max": 90},
-        {"name": "had_surgery", "inferred_type": "continuous", "semantic": None, "unique": 2,
-         "min": 0, "max": 1, "positive_rate": 0.3},
-        {"name": "readmission_30d", "inferred_type": "continuous", "semantic": None,
-         "unique": 2, "min": 0, "max": 1, "positive_rate": 0.12},
+        {
+            "name": "age",
+            "inferred_type": "continuous",
+            "semantic": "Age",
+            "unique": 200,
+            "min": 30,
+            "max": 90,
+        },
+        {
+            "name": "had_surgery",
+            "inferred_type": "continuous",
+            "semantic": None,
+            "unique": 2,
+            "min": 0,
+            "max": 1,
+            "positive_rate": 0.3,
+        },
+        {
+            "name": "readmission_30d",
+            "inferred_type": "continuous",
+            "semantic": None,
+            "unique": 2,
+            "min": 0,
+            "max": 1,
+            "positive_rate": 0.12,
+        },
     ]
     det = detect_task_from_profile(profile)
     assert det.recommended_task == "classification"

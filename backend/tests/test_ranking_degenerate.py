@@ -70,8 +70,12 @@ def test_recommendation_exposes_degenerate_models_list() -> None:
 
 def test_survival_task_not_flagged() -> None:
     # 生存任务没有 recall/precision，不应被误标
-    rows = [{"model_key": "coxph", "metrics": {"c_index": {"mean": 0.7, "std": 0.02},
-                                                "ibs": {"mean": 0.1, "std": 0.01}}}]
+    rows = [
+        {
+            "model_key": "coxph",
+            "metrics": {"c_index": {"mean": 0.7, "std": 0.02}, "ibs": {"mean": 0.1, "std": 0.01}},
+        }
+    ]
     ranked = rank_models("survival", rows)
     assert ranked[0].extras == {}
 

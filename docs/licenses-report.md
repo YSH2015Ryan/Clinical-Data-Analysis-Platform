@@ -19,6 +19,8 @@
 |---|---|---|
 | PYSEC-2026-1845 | pytest 8.x | 仅测试工具，不进生产镜像；pytest 9 生态未就绪（pytest-asyncio/schemathesis 全线 cap `<9`） |
 | PYSEC-2026-161/248/249/2280/2281 | starlette 0.x | 修复仅在 starlette 1.x 线，fastapi 最新版（0.132）仍 cap `starlette<1.0`。缓解：Nginx 请求大小限制 + 上传白名单（docs/12 §2.5）；fastapi 迁移 1.x 后立即升级 |
+| CVE-2026-92786 | lightgbm 4.7.0 | 恶意**模型文件**解析时越界写（SHAP 预测阶段）。本平台所有 LightGBM 模型均在进程内训练生成，**不加载任何外部模型文件**，代码库无 `Booster(model_file=)`/`pickle.load` 调用，攻击面不存在。上游 VEX 标注修复版尚未发布到 PyPI（最新 4.7.0），发布后立即升级 |
+| CVE-2026-137940 | pillow 13.0.0 | `ImageMath` 整数除法对 `INT32_MIN` 触发硬件异常（需构造 TIFF + ImageMath 运算）。本平台**不直接依赖 Pillow**（matplotlib 间接依赖），代码库无 `PIL`/`ImageMath` 调用，仅用于读取自生成 PNG 的尺寸/dpi 元数据。修复版 13.1.0 尚未发布到 PyPI，发布后立即升级 |
 | pip/setuptools 自身 CVE | 镜像自带 | Dockerfile 构建时 `pip install -U pip setuptools` 解决 |
 
 ## 2. 许可证审计（pip-licenses）结论
