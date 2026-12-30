@@ -14,8 +14,6 @@ Phase 6 T6.5:
 """
 
 import hashlib
-import io
-import json
 import time
 import uuid
 from datetime import UTC, datetime
@@ -46,6 +44,33 @@ from app.models.entities import (
 from app.services.storage import key_from_uri, storage_from_settings
 from app.workers.celery_app import celery_app
 from app.workers.db import get_sync_session_factory
+from app.workers.group_comparison_tasks import dispatch_group_comparison as _dgc
+from app.workers.group_comparison_tasks import group_comparison_run as _gcr
+
+# T-P2-2：序列化/存储工具拆到 storage_io；此处别名保持既有 import 路径
+from app.workers.storage_io import get_df as _get_df
+from app.workers.storage_io import put_df as _put_df
+from app.workers.storage_io import sanitize_for_jsonb as _sanitize_for_jsonb
+from app.workers.storage_io import to_parquet_scalar as _to_parquet_scalar
+
+dispatch_group_comparison = _dgc
+group_comparison_run = _gcr
+
+# T-P2-2 拆分后的显式导出清单（含 storage_io 别名，report_tasks 经此引用）
+__all__ = [
+    "_get_df",
+    "_put_df",
+    "_sanitize_for_jsonb",
+    "_to_parquet_scalar",
+    "compare_run",
+    "dispatch_analysis_run",
+    "dispatch_group_comparison",
+    "dispatch_model_rerun",
+    "group_comparison_run",
+    "janitor_sweep",
+    "preprocess_run",
+    "run_model",
+]
 
 logger = get_logger(__name__)
 
@@ -109,38 +134,6 @@ def get_registry() -> ModelRegistry:
         registry.load()
         _registry = registry
     return _registry
-
-
-def _to_parquet_scalar(v: Any) -> Any:
-    """object 列统一为可序列化标量：datetime→ISO，null/NaT/NA→None，其余→str。"""
-    if v is None or v is pd.NaT or v is pd.NA:
-        return None
-    try:
-        if pd.isna(v):
-            return None
-    except (TypeError, ValueError):
-        pass
-    if hasattr(v, "isoformat"):
-        return v.isoformat()
-    return str(v)
-
-
-def _put_df(storage: Any, key: str, df: pd.DataFrame) -> str:
-    buf = io.BytesIO()
-    # Parquet 要求每列类型统一；真实数据常见混合列（如日期列同时含 datetime 与
-    # 无法解析的字符串 "2026/13/45"），pyarrow 会抛 ArrowTypeError。把 object 列
-    # 统一序列化为字符串（ISO 格式），保证可序列化且不丢信息。
-    out = df.copy()
-    for col in out.columns:
-        if out[col].dtype == object:
-            out[col] = out[col].map(_to_parquet_scalar)
-    out.to_parquet(buf, index=False)
-    buf.seek(0)
-    return str(storage.put(key, buf, buf.getbuffer().nbytes, "application/octet-stream"))
-
-
-def _get_df(storage: Any, key: str) -> pd.DataFrame:
-    return pd.read_parquet(io.BytesIO(storage.get(key)))
 
 
 def _target_frame(df: pd.DataFrame, target: Any, task_type: str) -> tuple[pd.DataFrame, list[str]]:
@@ -258,62 +251,6 @@ def _wants_explain(proto: Any) -> bool:
     if caps is None:
         return True
     return bool(caps.get("feature_importance") or caps.get("shap"))
-
-
-def _sanitize_for_jsonb(obj: Any) -> Any:
-    """将任意对象转为 PostgreSQL JSONB 兼容的纯 Python 结构。
-
-    策略：用带自定义 default 的 json.dumps 做一次序列化，再 loads 回来。
-    这样可以覆盖 np.integer / np.floating / pd.NA / pd.Timestamp / tuple 等
-    所有非标准类型，同时把 NaN/Inf 替换为 null（JSON 标准不支持它们）。
-    """
-    import math
-
-    def _default(o: Any) -> Any:
-        # NumPy 浮点
-        if isinstance(o, np.floating):
-            v = float(o)
-            return None if (math.isnan(v) or math.isinf(v)) else v
-        # NumPy 整数
-        if isinstance(o, np.integer):
-            return int(o)
-        # NumPy 数组
-        if isinstance(o, np.ndarray):
-            return o.tolist()
-        # NumPy bool
-        if isinstance(o, np.bool_):
-            return bool(o)
-        # pandas NA / NaT
-        if o is pd.NA or o is pd.NaT:
-            return None
-        if isinstance(o, pd.Timestamp):
-            return o.isoformat()
-        # tuple / set → list
-        if isinstance(o, tuple | set | frozenset):
-            return list(o)
-        # bytes → base64 string
-        if isinstance(o, bytes):
-            import base64
-
-            return base64.b64encode(o).decode()
-        raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
-
-    def _fix_floats(o: Any) -> Any:
-        if isinstance(o, float):
-            return None if (math.isnan(o) or math.isinf(o)) else o
-        if isinstance(o, dict):
-            return {k: _fix_floats(v) for k, v in o.items()}
-        if isinstance(o, list):
-            return [_fix_floats(v) for v in o]
-        return o
-
-    try:
-        # 先 fix 原生 float 的 NaN/Inf（json.dumps 遇到它们会直接报错而不走 default）
-        cleaned = _fix_floats(obj)
-        return json.loads(json.dumps(cleaned, default=_default))
-    except Exception:
-        # 兜底：对象无法序列化时返回 None，不让整个任务崩溃
-        return None
 
 
 def _sample_large_dataset(
@@ -920,82 +857,8 @@ def dispatch_model_rerun(run_id: str, model_key: str) -> str:
 
 
 # ---------- 组间比较（T-FEAT）----------
-
-
-@celery_app.task(name="app.workers.analysis_tasks.group_comparison_run")
-def group_comparison_run(run_id: str) -> None:
-    """组间比较单任务：读原始数据 → run_group_comparison → 写 Comparison → COMPLETED → 自动报告。
-
-    与预测任务不同，不需要 preprocess/CV chord；结果存入 Comparison 表的
-    recommendation（group_comparison 结果体）与 comparison_charts（4 张图）。
-    """
-    factory = get_sync_session_factory()
-    with factory() as db:
-        run = db.get(AnalysisRun, uuid.UUID(run_id))
-        if run is None or run.status in ("CANCELED", "FAILED"):
-            return
-        run.status = "MODELING"
-        db.commit()
-        try:
-            version = db.get(DatasetVersion, run.dataset_version_id)
-            dataset = db.get(Dataset, version.dataset_id) if version else None
-            if version is None or dataset is None:
-                raise ValueError("数据集版本不存在")
-            storage = storage_from_settings()
-            raw = storage.get(key_from_uri(version.storage_uri))
-            df = parser.parse(raw, dataset.source_type).df
-
-            from app.engines.group_comparison import run_group_comparison, to_chart_assets
-            from app.engines.study_design import detect_study_design
-
-            cfg = run.preprocess_config or {}
-            design = detect_study_design(dataset.column_profile or [], df)
-            group_col = (cfg.get("target") or {}).get("group_col") or design.group_col
-            outcomes = cfg.get("outcomes") or design.outcomes
-            baseline = cfg.get("baseline_cols") or design.baseline_cols
-            if not group_col or not outcomes:
-                raise ValueError("分组列或结局列为空，无法进行组间比较")
-
-            result = run_group_comparison(df, group_col, outcomes, baseline)
-            charts = to_chart_assets(result, df)
-            db.execute(delete(Comparison).where(Comparison.run_id == run.id))
-            db.add(
-                Comparison(
-                    run_id=run.id,
-                    ranking=[],  # 组间比较无模型排名
-                    recommendation=_sanitize_for_jsonb(
-                        {"design": "group_comparison", **result.to_dict()}
-                    ),
-                    comparison_charts=_sanitize_for_jsonb(charts),
-                )
-            )
-            run.task_detection = _sanitize_for_jsonb(design.to_dict())
-            run.status = "COMPLETED"
-            run.finished_at = func_now(db)
-            db.commit()
-            logger.info(
-                "group_comparison_completed",
-                run_id=run_id,
-                group_col=group_col,
-                n_outcomes=len(result.outcomes),
-            )
-            try:
-                _auto_generate_html_report(db, run)
-            except Exception as exc:
-                logger.error("auto_report_failed", run_id=run_id, error=str(exc))
-        except Exception as exc:
-            db.rollback()
-            run = db.get(AnalysisRun, uuid.UUID(run_id))
-            if run is not None:
-                run.status = "FAILED"
-                run.error = f"组间比较失败：{exc}"[:2000]
-                db.commit()
-            logger.error("group_comparison_failed", run_id=run_id, error=str(exc))
-
-
-def dispatch_group_comparison(run_id: str) -> str:
-    result = group_comparison_run.apply_async(args=[run_id])
-    return str(result.id)
+# 实现位于 group_comparison_tasks.py（T-P2-2 拆分）；此处 re-export 维持既有
+# import 路径与 Celery 任务名（任务名显式注册为 app.workers.analysis_tasks.*）。
 
 
 @celery_app.task(name="app.workers.analysis_tasks.janitor_sweep")

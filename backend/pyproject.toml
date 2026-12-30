@@ -162,14 +162,22 @@ addopts = "-q"
 [tool.coverage.run]
 source = ["app"]
 omit = [
-    "app/plugins/*",
-    "app/models/*",   # 由 T0.4 迁移验证 + M1 集成测试覆盖
-    "app/workers/*",  # 由 M2 编排集成测试覆盖
+    "app/models/*",   # ORM 由迁移验证 + M1 集成测试覆盖
     "app/scripts/*",  # 运维脚本，由 compose 内手工执行验证
+    # T-P1-1：此前还 omit 了 app/plugins/* 与 app/workers/*——而 worker 正是所有分析
+    # 逻辑实际运行的地方，插件是全部模型实现。排除它们后 "覆盖率 ≥80%" 只证明了
+    # API/services 层被测过。现在纳入统计（含 test_all_plugins_contract 与真实布局
+    # 冒烟测试后实测 85%），CI 门槛 82%。
 ]
 
 [tool.coverage.report]
-fail_under = 70  # M0 骨架阶段；M1 起按 docs/19 提至 80
+fail_under = 82  # 含 workers/plugins；实测 85%（2026-12-30）
+# 按设计返回 NaN 的边界分支（metrics.py "不虚构"）等允许不覆盖
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "pragma: no cover",
+]
 
 
 [project.entry-points."cdap.models"]

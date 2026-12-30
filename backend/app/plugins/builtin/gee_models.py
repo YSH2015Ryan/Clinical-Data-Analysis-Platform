@@ -306,14 +306,34 @@ class GEEAdapter(BaseModelAdapter):
         predicted = np.asarray(y_pred, dtype=float).reshape(-1)
         if actual.shape != predicted.shape:
             raise ValueError("y_true and y_pred must have the same shape")
+        # T-P2-1：此前分类只返回 accuracy、回归只返回 rmse，导致 GEE 在 worker 的
+        # rank_models 中因"缺主指标（auc / r2）"直接沉底且不参与加权评分——
+        # README 列出的模型从未被公平比较过。改用与其它插件同一套指标实现。
+        from app.engines.comparison.metrics import classification_metrics, regression_metrics
+
         if self._task_type == "classification":
-            labels = (predicted >= 0.5).astype(int)
+            prob = np.clip(predicted, 0.0, 1.0)
             encoded = self._encode_metric_y(y_true)
-            accuracy = float(np.mean(labels == encoded))
-            return {"score": accuracy, "accuracy": accuracy}
+            metrics = classification_metrics(encoded, prob)
+            labels = (prob >= 0.5).astype(int)
+            metrics["accuracy"] = float(np.mean(labels == encoded))
+            metrics["score"] = metrics.get("auc", float(np.mean(labels == encoded)))
+            return metrics
+        metrics = regression_metrics(actual, predicted, n_features=self._design_width())
         residual = actual - predicted
-        rmse = float(np.sqrt(np.mean(residual**2)))
-        return {"score": rmse, "rmse": rmse, "mae": float(np.mean(np.abs(residual)))}
+        metrics["mae"] = float(np.mean(np.abs(residual)))
+        metrics["score"] = metrics["rmse"]
+        return metrics
+
+    def _design_width(self) -> int:
+        """设计矩阵列数（含截距），供 adjusted_r2 使用；未拟合时返回 0。"""
+        model = self._model
+        if model is None:
+            return 0
+        try:
+            return int(np.asarray(model.params).shape[0])
+        except Exception:
+            return 0
 
     def _encode_metric_y(self, y_true: Any) -> np.ndarray[Any, Any]:
         if not self._classes:
