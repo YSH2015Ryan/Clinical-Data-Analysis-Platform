@@ -19,12 +19,14 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
+  autoAnalyze,
   getDataset,
   getQualityReport,
   listDatasetVersions,
   quickFix,
   SEMANTIC_OPTIONS,
   type ApiError,
+  type AutoAnalysisOptions,
   type ColumnProfile,
   type DatasetDetail,
   type DatasetVersion,
@@ -500,10 +502,64 @@ export default function DatasetDetailPage() {
   const [currentVersion, setCurrentVersion] = useState<DatasetVersion | null>(null);
   const [fixing, setFixing] = useState(false);
   const [fixingAll, setFixingAll] = useState(false);
+  const [autoAnalyzing, setAutoAnalyzing] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const { i18n, t } = useTranslation();
   const projectId = (location.state as { projectId?: string } | null)?.projectId;
+
+  // 一键自动分析（T-FEAT）：置信度不足时弹窗让研究者从候选中确认结局列
+  const handleAutoAnalyze = async (override?: AutoAnalysisOptions) => {
+    if (!id) return;
+    setAutoAnalyzing(true);
+    try {
+      const res = await autoAnalyze(id, override ?? {});
+      if (res.status === "created" && res.run_id) {
+        message.success(res.message ?? t("dataset.detail.autoAnalysisStarted"));
+        navigate(`/runs/${res.run_id}`);
+        return;
+      }
+      const labelCands = res.candidates?.label_col ?? [];
+      const survival = res.task_type === "survival";
+      Modal.confirm({
+        title: t("dataset.detail.autoAnalysisConfirmTitle"),
+        content: (
+          <div>
+            <p>{res.message ?? res.reason}</p>
+            {survival ? (
+              <p>{t("dataset.detail.autoAnalysisSurvivalHint")}</p>
+            ) : labelCands.length > 0 ? (
+              <div>
+                <p>{t("dataset.detail.autoAnalysisPickLabel")}</p>
+                {labelCands.map((c) => (
+                  <Button
+                    key={c.column}
+                    size="small"
+                    style={{ margin: 4 }}
+                    onClick={() => {
+                      Modal.destroyAll();
+                      void handleAutoAnalyze({ label_col: c.column });
+                    }}
+                  >
+                    {c.column} ({Math.round(c.confidence * 100)}%)
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ),
+        okText: t("dataset.detail.autoAnalysisUseWizard"),
+        cancelText: t("common.cancel"),
+        onOk: () => {
+          if (projectId) navigate(`/projects/${projectId}/analysis/new?dataset=${id}`);
+        },
+      });
+    } catch (e) {
+      message.error((e as ApiError).message || t("dataset.detail.autoAnalysisFailed"));
+    } finally {
+      setAutoAnalyzing(false);
+    }
+  };
 
   const reload = useCallback(async () => {
     if (!id) return;
@@ -627,6 +683,16 @@ export default function DatasetDetailPage() {
               }
             >
               {t("dataset.detail.startAnalysis")}
+            </Button>
+          </Tooltip>
+          <Tooltip title={t("dataset.detail.autoAnalysisTooltip")}>
+            <Button
+              disabled={blocked || dataset.status !== "VALIDATED"}
+              loading={autoAnalyzing}
+              onClick={() => void handleAutoAnalyze()}
+              icon={<ThunderboltOutlined />}
+            >
+              {t("dataset.detail.autoAnalysis")}
             </Button>
           </Tooltip>
           <Button onClick={() => navigate(-1)}>{t("dataset.detail.back")}</Button>

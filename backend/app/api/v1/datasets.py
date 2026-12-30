@@ -34,6 +34,8 @@ from app.schemas.dataset import (
     AdjustedAssociationRequest,
     AdjustedAssociationResult,
     AnalysisDraft,
+    AutoAnalysisRequest,
+    AutoAnalysisResult,
     DatasetAccepted,
     DatasetDetail,
     DatasetInsightOut,
@@ -57,6 +59,7 @@ from app.schemas.preparation import (
     PreparationPreview,
     PreparationPreviewRequest,
 )
+from app.services import analysis as analysis_service
 from app.services import audit as audit_service
 from app.services import datasets as dataset_service
 from app.services import llm_tasks
@@ -600,3 +603,125 @@ async def detect_dataset_task(
             details={"candidates": detection.to_dict()["candidates"]},
         )
     return detection.to_dict()
+
+
+# 一键自动分析：目标列语义置信度低于此值时需人工确认（而非替医生做决定）
+_AUTO_ANALYSIS_MIN_CONFIDENCE = 0.6
+
+
+@dataset_router.post("/{dataset_id}/auto-analysis", response_model=AutoAnalysisResult)
+async def auto_analysis(
+    dataset_id: uuid.UUID,
+    body: AutoAnalysisRequest | None = None,
+    user: CurrentUser = Depends(require_role("researcher")),
+    db: AsyncSession = Depends(get_db),
+    registry: Any = Depends(get_registry),
+) -> AutoAnalysisResult:
+    """一键自动分析（T-FEAT）：上传后一次点击完成 识别→预处理→建模→派发。
+
+    - 目标列语义置信度 ≥ 0.6：直接按推荐配置创建 run 并派发，返回 ``created``；
+    - 置信度 < 0.6 且请求未显式指定目标列：返回 ``needs_confirmation`` + 候选，
+      前端让研究者确认后再带 ``label_col`` 重调。
+    """
+    body = body or AutoAnalysisRequest()
+    dataset = await dataset_service.get_dataset(db, user, dataset_id)
+    if dataset is None:
+        raise not_found("dataset", str(dataset_id))
+    if not dataset.column_profile:
+        raise AppError(
+            code="DRAFT_UNAVAILABLE", status=400, message="数据集尚未完成校验，无法自动分析"
+        )
+    det = detect_task_from_profile(dataset.column_profile)
+    task_type = det.recommended_task
+    if task_type not in ("survival", "classification", "regression"):
+        raise AppError(
+            code="TASK_DETECTION_FAILED",
+            status=422,
+            message=det.reason or "未能识别任务类型，请手动选择",
+            details={"candidates": det.to_dict()["candidates"]},
+        )
+    explicit_target = body.label_col or body.time_col or body.event_col
+    if det.confidence < _AUTO_ANALYSIS_MIN_CONFIDENCE and not explicit_target:
+        return AutoAnalysisResult(
+            status="needs_confirmation",
+            task_type=task_type,
+            confidence=det.confidence,
+            reason=det.reason,
+            candidates=det.to_dict()["candidates"],
+            message="未能高置信度识别结局列，请从候选中确认后再开始分析。",
+        )
+
+    config = await dataset_service.recommended_preprocess_dsl(db, dataset, storage_from_settings())
+    target = dict(config.get("target") or {})
+    cands = det.candidates
+
+    def _top(kind: str) -> str | None:
+        items = cands.get(kind, [])
+        return items[0].column if items else None
+
+    if task_type == "survival":
+        target["time_col"] = body.time_col or target.get("time_col") or _top("time_col")
+        target["event_col"] = body.event_col or target.get("event_col") or _top("event_col")
+    else:
+        target["label_col"] = body.label_col or target.get("label_col") or _top("label_col")
+    config = {**config, "target": target}
+
+    await plugin_service.sync_plugins_to_db(db, registry)
+    rows = await plugin_service.list_available(db, task_type)
+    if body.models:
+        available = {r.key for r in rows}
+        missing = [m for m in body.models if m not in available]
+        if missing:
+            raise AppError(
+                code="PLUGIN_UNAVAILABLE",
+                status=400,
+                message=f"模型不可用：{', '.join(missing)}",
+            )
+        models = list(body.models)
+    else:
+        models = sorted(r.key for r in rows if tier_of(task_type, r.key) == "standard")
+    if not models:
+        raise AppError(code="PLUGIN_UNAVAILABLE", status=400, message="无可用模型")
+
+    versions = await quickfix_service.list_versions(db, dataset_id)
+    version_id = versions[0].id if versions else None
+    if version_id is None:
+        raise AppError(code="DATASET_NOT_READY", status=400, message="数据集无可用版本")
+
+    from app.schemas.analysis import AnalysisRunCreate
+    from app.workers.analysis_tasks import dispatch_analysis_run
+
+    create_body = AnalysisRunCreate(
+        dataset_version_id=version_id,
+        task_type=task_type,
+        preprocess_config=config,
+        selected_models=models,
+    )
+    run = await analysis_service.create_run(db, user, create_body, registry=registry)
+    await audit_service.record(
+        db,
+        "analysis.auto_create",
+        user_id=user.id,
+        resource_type="analysis_run",
+        resource_id=run.id,
+        detail={"task_type": task_type, "models": models, "dataset_id": str(dataset_id)},
+    )
+    await db.commit()
+    try:
+        run.celery_chain_id = dispatch_analysis_run(str(run.id), models)
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        run = await analysis_service.get_run(db, user, run.id)
+        run.status = "FAILED"
+        run.error = f"任务派发失败：{exc}"[:2000]
+        await db.commit()
+        raise AppError("TASK_DISPATCH_FAILED", 503, "分析任务暂时无法排队，请稍后重试") from exc
+    return AutoAnalysisResult(
+        status="created",
+        run_id=run.id,
+        task_type=task_type,
+        confidence=det.confidence,
+        reason=det.reason,
+        message="已按推荐配置创建分析并开始运行。",
+    )

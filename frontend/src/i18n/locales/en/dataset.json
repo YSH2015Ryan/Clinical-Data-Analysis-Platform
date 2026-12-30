@@ -1,6 +1,14 @@
 {
   "detail": {
       "startAnalysis": "Start analysis",
+      "autoAnalysis": "One-click analysis",
+      "autoAnalysisTooltip": "Auto-detects task and outcome, applies recommended preprocessing, runs the standard model set; asks for confirmation when detection is uncertain",
+      "autoAnalysisStarted": "Analysis created and started",
+      "autoAnalysisFailed": "One-click analysis failed",
+      "autoAnalysisConfirmTitle": "Confirm the outcome column",
+      "autoAnalysisPickLabel": "The outcome column could not be identified with confidence. Click the correct one:",
+      "autoAnalysisSurvivalHint": "Survival analysis needs both a follow-up time column and an event column; use the analysis wizard to select them.",
+      "autoAnalysisUseWizard": "Use wizard instead",
       "back": "Back",
       "blockedTooltip": "Blocking quality issues are present, so analysis cannot be submitted",
       "projectRequiredTooltip": "Open this dataset from a project page to start analysis",

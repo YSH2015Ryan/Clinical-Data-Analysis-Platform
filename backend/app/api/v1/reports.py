@@ -35,6 +35,7 @@ class _ReportLike(Protocol):
     format: str
     template_key: str
     created_at: datetime
+    error: str | None
 
 
 def _out(report: _ReportLike) -> ReportOut:
@@ -45,6 +46,7 @@ def _out(report: _ReportLike) -> ReportOut:
         format=report.format,
         template_key=report.template_key,
         created_at=report.created_at,
+        error=report.error,
     )
 
 
@@ -102,4 +104,19 @@ async def download_report(
         content=content,
         media_type=content_type,
         headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
+
+
+@router.get("/analysis-runs/{run_id}/figures.zip")
+async def download_figures_zip(
+    run_id: uuid.UUID,
+    user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """期刊级图包（T-FEAT）：300 dpi PNG + SVG + legends.md + chart_assets.json。"""
+    payload = await report_service.build_figures_zip(db, user, run_id)
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="cdap_figures_{run_id}.zip"'},
     )

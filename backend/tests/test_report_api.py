@@ -126,8 +126,16 @@ class TestCreateReport:
 @pytest.mark.usefixtures("worker_sync_db")
 class TestListAndDownload:
     async def test_history_list_desc(
-        self, client: AsyncClient, researcher: User, version: DatasetVersion
+        self,
+        client: AsyncClient,
+        researcher: User,
+        version: DatasetVersion,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        # 本测试只验证列表排序；绕过 PDF 环境守门（渲染在 eager worker 中失败不影响列表）
+        import app.engines.reporting.pdf as pdf_mod
+
+        monkeypatch.setattr(pdf_mod, "pdf_available", lambda: True)
         run_id = await _completed_run_id(client, researcher, version)
         for fmt in ("html", "pdf"):
             resp = await client.post(

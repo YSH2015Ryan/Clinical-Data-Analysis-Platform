@@ -214,8 +214,12 @@ def _confusion_chart(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def _km_chart(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """KM 曲线：总体基线 + 各风险模型按中位风险分层（docs/09 §3）。"""
+    """KM 曲线：总体基线 + 各风险模型按中位风险分层（docs/09 §3）。
+
+    T-FEAT：透传 at-risk 人数表与 log-rank p（期刊 KM 图必备）。
+    """
     series = []
+    at_risk_payload: dict[str, Any] | None = None
     for row in rows:
         km = row["artifacts"].get("km_curve")
         if km:
@@ -230,7 +234,8 @@ def _km_chart(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
                     "ci_upper": km.get("ci_upper"),
                 }
             )
-        for group in row["artifacts"].get("km_by_risk", {}).get("groups", []):
+        risk_km = row["artifacts"].get("km_by_risk", {})
+        for group in risk_km.get("groups", []):
             times, surv = _thin(list(group["times"]), [list(group["survival"])])
             series.append(
                 {
@@ -238,14 +243,26 @@ def _km_chart(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
                     "group": group["name"],
                     "times": times,
                     "survival": surv[0],
+                    "n": group.get("n"),
+                    "n_events": group.get("n_events"),
                 }
             )
+        if at_risk_payload is None and risk_km.get("at_risk_times"):
+            at_risk_payload = {
+                "times": risk_km["at_risk_times"],
+                "counts": risk_km["at_risk"],
+                "logrank_p": risk_km.get("logrank_p"),
+                "model_key": row["model_key"],
+            }
     if not series:
         return None
+    data: dict[str, Any] = {"series": series}
+    if at_risk_payload:
+        data["at_risk"] = at_risk_payload
     return {
         "kind": _KM,
         "title": "Kaplan-Meier 曲线（按风险分层）",
-        "data": {"series": series},
+        "data": data,
         "image_uri": None,
     }
 

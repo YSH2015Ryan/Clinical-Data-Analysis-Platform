@@ -274,6 +274,25 @@ class AnalysisDraft(BaseModel):
     standard_models: list[str]
 
 
+class AutoAnalysisRequest(BaseModel):
+    """一键自动分析（T-FEAT）：可选覆盖目标列；为空时按自动识别结果执行。"""
+
+    label_col: str | None = None
+    time_col: str | None = None
+    event_col: str | None = None
+    models: list[str] | None = None  # None = 标准套餐
+
+
+class AutoAnalysisResult(BaseModel):
+    status: Literal["created", "needs_confirmation"]
+    run_id: uuid.UUID | None = None
+    task_type: Literal["survival", "classification", "regression"] | None = None
+    confidence: float | None = None
+    reason: str | None = None
+    candidates: dict[str, list[dict[str, Any]]] = {}
+    message: str | None = None
+
+
 class LeakageExperimentRequest(BaseModel):
     """泄漏敏感性实验请求（updateplan §25，docs/14 §5 变更记录 2026-09-19）。"""
 

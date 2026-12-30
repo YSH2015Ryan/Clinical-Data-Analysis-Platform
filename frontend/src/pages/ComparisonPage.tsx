@@ -23,6 +23,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 import {
+  downloadFiguresZip,
   downloadRunManifest,
   getComparison,
   getRun,
@@ -117,17 +118,21 @@ function MetricsTable({ cmp }: { cmp: ComparisonResult }) {
 function RecommendationCards({ cmp }: { cmp: ComparisonResult }) {
   const { t } = useTranslation();
   const rec = cmp.recommendation;
+  const degenerate = new Set(rec.degenerate_models ?? []);
   return (
     <Card title={t("comparison.recommendation.title")} size="small" style={{ marginTop: 16 }}>
       <Space direction="vertical" style={{ width: "100%" }}>
         {rec.top.map((item) => (
           <Alert
-            key={item.model_key}
-            type={item.rank === 1 ? "success" : "info"}
+            key={`top-${item.model_key}`}
+            type={degenerate.has(item.model_key) ? "warning" : item.rank === 1 ? "success" : "info"}
             message={
-              <Space>
+              <Space wrap>
                 <Tag color={MEDAL[item.rank]}>Top{item.rank}</Tag>
                 <Typography.Text strong>{item.model_key}</Typography.Text>
+                {degenerate.has(item.model_key) && (
+                  <Tag color="volcano">{t("comparison.degenerateTag")}</Tag>
+                )}
               </Space>
             }
             description={item.reason}
@@ -135,7 +140,7 @@ function RecommendationCards({ cmp }: { cmp: ComparisonResult }) {
         ))}
         {(rec.not_recommended ?? []).map((n) => (
           <Alert
-            key={n.model_key}
+            key={`nr-${n.model_key}`}
             type="warning"
             message={t("comparison.recommendation.notRecommended", { model: n.model_key })}
             description={n.reason}
@@ -414,6 +419,17 @@ export default function ComparisonPage() {
             }
           >
             {t("comparison.downloadManifest")}
+          </Button>
+          <Button
+            disabled={!id || run?.status !== "COMPLETED"}
+            onClick={() =>
+              id &&
+              void downloadFiguresZip(id).catch((e) =>
+                message.error((e as ApiError).message || t("comparison.figuresFailed")),
+              )
+            }
+          >
+            {t("comparison.downloadFigures")}
           </Button>
           <Button
             type="primary"

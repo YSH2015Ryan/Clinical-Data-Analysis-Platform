@@ -1,20 +1,30 @@
-import { ConfigProvider } from "antd";
+import { ConfigProvider, Spin } from "antd";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { applyLocale, getAntdLocale, normalizeLocale } from "./i18n/locale";
 import { getRole, getToken, restoreSession } from "./api";
-import AdminLLMSettingsPage from "./pages/AdminLLMSettingsPage";
-import AdminPluginsPage from "./pages/AdminPluginsPage";
-import AnalysisWizardPage from "./pages/AnalysisWizardPage";
-import ComparisonPage from "./pages/ComparisonPage";
-import DatasetDetailPage from "./pages/DatasetDetailPage";
 import LoginPage from "./pages/LoginPage";
-import PreparationWizardPage from "./pages/PreparationWizardPage";
-import ProjectDetailPage from "./pages/ProjectDetailPage";
-import ProjectsPage from "./pages/ProjectsPage";
-import ReportsPage from "./pages/ReportsPage";
-import RunMonitorPage from "./pages/RunMonitorPage";
+
+// T-FIX：路由级懒加载，避免首屏打包全部页面（单 chunk 2.6 MB → 按需加载）
+const AdminLLMSettingsPage = lazy(() => import("./pages/AdminLLMSettingsPage"));
+const AdminPluginsPage = lazy(() => import("./pages/AdminPluginsPage"));
+const AnalysisWizardPage = lazy(() => import("./pages/AnalysisWizardPage"));
+const ComparisonPage = lazy(() => import("./pages/ComparisonPage"));
+const DatasetDetailPage = lazy(() => import("./pages/DatasetDetailPage"));
+const PreparationWizardPage = lazy(() => import("./pages/PreparationWizardPage"));
+const ProjectDetailPage = lazy(() => import("./pages/ProjectDetailPage"));
+const ProjectsPage = lazy(() => import("./pages/ProjectsPage"));
+const ReportsPage = lazy(() => import("./pages/ReportsPage"));
+const RunMonitorPage = lazy(() => import("./pages/RunMonitorPage"));
+
+function PageFallback(): JSX.Element {
+  return (
+    <div style={{ display: "flex", justifyContent: "center", padding: 80 }}>
+      <Spin size="large" />
+    </div>
+  );
+}
 
 function RequireAuth({ children }: { children: JSX.Element }) {
   const [state, setState] = useState<"checking" | "ready" | "missing">(
@@ -67,90 +77,92 @@ export default function App() {
       }}
     >
       <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route
-            path="/projects"
-            element={
-              <RequireAuth>
-                <ProjectsPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/projects/:id"
-            element={
-              <RequireAuth>
-                <ProjectDetailPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/datasets/:id"
-            element={
-              <RequireAuth>
-                <DatasetDetailPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/runs/:id"
-            element={
-              <RequireAuth>
-                <RunMonitorPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/runs/:id/comparison"
-            element={
-              <RequireAuth>
-                <ComparisonPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/runs/:id/reports"
-            element={
-              <RequireAuth>
-                <ReportsPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/projects/:id/preparation/new"
-            element={
-              <RequireAuth>
-                <PreparationWizardPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/projects/:id/analysis/new"
-            element={
-              <RequireAuth>
-                <AnalysisWizardPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/admin/plugins"
-            element={
-              <RequireAdmin>
-                <AdminPluginsPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/ai-settings"
-            element={
-              <RequireAdmin>
-                <AdminLLMSettingsPage />
-              </RequireAdmin>
-            }
-          />
-          <Route path="*" element={<Navigate to="/projects" replace />} />
-        </Routes>
+        <Suspense fallback={<PageFallback />}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route
+              path="/projects"
+              element={
+                <RequireAuth>
+                  <ProjectsPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/projects/:id"
+              element={
+                <RequireAuth>
+                  <ProjectDetailPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/datasets/:id"
+              element={
+                <RequireAuth>
+                  <DatasetDetailPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/runs/:id"
+              element={
+                <RequireAuth>
+                  <RunMonitorPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/runs/:id/comparison"
+              element={
+                <RequireAuth>
+                  <ComparisonPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/runs/:id/reports"
+              element={
+                <RequireAuth>
+                  <ReportsPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/projects/:id/preparation/new"
+              element={
+                <RequireAuth>
+                  <PreparationWizardPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/projects/:id/analysis/new"
+              element={
+                <RequireAuth>
+                  <AnalysisWizardPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/admin/plugins"
+              element={
+                <RequireAdmin>
+                  <AdminPluginsPage />
+                </RequireAdmin>
+              }
+            />
+            <Route
+              path="/admin/ai-settings"
+              element={
+                <RequireAdmin>
+                  <AdminLLMSettingsPage />
+                </RequireAdmin>
+              }
+            />
+            <Route path="*" element={<Navigate to="/projects" replace />} />
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </ConfigProvider>
   );

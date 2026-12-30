@@ -1,6 +1,14 @@
 {
   "detail": {
       "startAnalysis": "开始分析",
+      "autoAnalysis": "一键分析",
+      "autoAnalysisTooltip": "自动识别任务与结局列、应用推荐预处理、运行标准模型集；识别不确定时会请你确认",
+      "autoAnalysisStarted": "已创建分析并开始运行",
+      "autoAnalysisFailed": "一键分析失败",
+      "autoAnalysisConfirmTitle": "请确认结局列",
+      "autoAnalysisPickLabel": "系统未能高置信度识别结局列，请点击正确的结局列：",
+      "autoAnalysisSurvivalHint": "生存分析需要同时指定随访时间列与事件列，建议使用分析向导手动选择。",
+      "autoAnalysisUseWizard": "改用向导",
       "back": "返回",
       "blockedTooltip": "存在阻塞级质量问题，禁止提交分析",
       "projectRequiredTooltip": "请从项目页进入以开始分析",

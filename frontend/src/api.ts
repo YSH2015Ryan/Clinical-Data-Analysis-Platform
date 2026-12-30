@@ -656,6 +656,41 @@ export async function getAnalysisDraft(datasetId: string): Promise<AnalysisDraft
   return apiFetch<AnalysisDraft>(`/datasets/${datasetId}/analysis-draft`);
 }
 
+// ---- 一键自动分析（T-FEAT；POST /datasets/{id}/auto-analysis） ----
+
+export interface AutoAnalysisCandidate {
+  column: string;
+  confidence: number;
+}
+
+export interface AutoAnalysisResult {
+  status: "created" | "needs_confirmation";
+  run_id: string | null;
+  task_type: TaskType | null;
+  confidence: number | null;
+  reason: string | null;
+  candidates: Record<string, AutoAnalysisCandidate[]>;
+  message: string | null;
+}
+
+export interface AutoAnalysisOptions {
+  label_col?: string;
+  time_col?: string;
+  event_col?: string;
+  models?: string[];
+}
+
+/** 一键自动分析：置信度足够时直接创建 run；否则返回候选供确认后重调。 */
+export async function autoAnalyze(
+  datasetId: string,
+  options: AutoAnalysisOptions = {},
+): Promise<AutoAnalysisResult> {
+  return apiFetch<AutoAnalysisResult>(`/datasets/${datasetId}/auto-analysis`, {
+    method: "POST",
+    body: JSON.stringify(options),
+  });
+}
+
 // ---- 科研流程模板库（T6.9；docs/14 §3 /datasets/{id}/research-templates） ----
 
 export interface SampleSizeAdvice {
@@ -1015,6 +1050,8 @@ export interface Recommendation {
   primary_metric: string;
   formula?: string;
   scores?: { model_key: string; score: number; components: Record<string, number> }[];
+  /** T-FIX：默认阈值下全预测阴性的模型（不予推荐） */
+  degenerate_models?: string[];
 }
 
 export interface ComparisonResult {
@@ -1043,6 +1080,25 @@ export async function downloadRunManifest(runId: string): Promise<void> {
   const a = document.createElement("a");
   a.href = url;
   a.download = `manifest-${runId.slice(0, 8)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/** 期刊级图包（T-FEAT）：300 dpi PNG + SVG + legends.md + 原始 ChartAsset JSON。 */
+export async function downloadFiguresZip(runId: string): Promise<void> {
+  const headers = new Headers();
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const resp = await fetch(`${BASE}/analysis-runs/${runId}/figures.zip`, {
+    headers,
+    credentials: "include",
+  });
+  if (!resp.ok) throw await parseError(resp);
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `cdap-figures-${runId.slice(0, 8)}.zip`;
   a.click();
   URL.revokeObjectURL(url);
 }

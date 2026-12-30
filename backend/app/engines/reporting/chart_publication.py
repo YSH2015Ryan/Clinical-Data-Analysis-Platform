@@ -1,0 +1,584 @@
+"""期刊级图表渲染器（T-FEAT：Publication-ready figures）。
+
+与 ``chart_png.py`` 共用同一份 ChartAsset JSON（docs/09 §3 单数据源），只替换
+渲染层：面向期刊投稿的排版规范，而非网页缩略图。
+
+规范来源（通用期刊要求，Nature/NEJM/Lancet 投稿指南一致）：
+- 分辨率：位图 ≥300 dpi；同时输出 SVG 矢量供排版软件二次处理；
+- 字体：Arial/Helvetica（回退 DejaVu Sans），正文 7–9 pt；
+- 尺寸：单栏 89 mm（3.5 in）/ 双栏 183 mm（7.2 in）；
+- 配色：色盲友好调色板（Okabe-Ito）；
+- 坐标轴：四边框去掉顶/右（despine），刻度朝外。
+
+每张图返回 ``PublicationFigure``（png/svg 字节 + 自动生成的图注）。
+单图失败不阻断整包（返回 None 并记录原因）。
+"""
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+# ---- 期刊级样式（作用域化：不污染全局 rcParams）----
+# 注意：不能在模块级 rcParams.update()。matplotlib rcParams 是进程全局状态，
+# 这里改了 font.sans-serif 会把同进程的 chart_png.py（报告用，中文优先
+# Noto Sans CJK）一起改掉，造成跨模块回归。每个 figure 用 plt.rc_context(_RC)
+# 包裹，渲染结束自动还原。
+_RC = {
+    "font.family": "sans-serif",
+    "font.sans-serif": ["Arial", "Helvetica", "Noto Sans CJK SC", "DejaVu Sans"],
+    "font.size": 8,
+    "axes.titlesize": 9,
+    "axes.labelsize": 8,
+    "xtick.labelsize": 7,
+    "ytick.labelsize": 7,
+    "legend.fontsize": 7,
+    "axes.linewidth": 0.8,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "xtick.direction": "out",
+    "ytick.direction": "out",
+    "xtick.major.width": 0.8,
+    "ytick.major.width": 0.8,
+    "axes.unicode_minus": False,
+    "svg.fonttype": "none",  # SVG 保留文本可编辑（期刊排版要求）
+    "figure.dpi": 300,
+    "savefig.dpi": 300,
+    # 期刊要求精确版面宽度（3.5 in 单栏），不能用 bbox_inches="tight" 裁剪
+    # （会把 3.5 in 裁成 ~3.16 in）；改用 constrained_layout 自动留边。
+    "savefig.bbox": "standard",
+    "figure.constrained_layout.use": True,
+    "figure.constrained_layout.w_pad": 0.04,
+    "figure.constrained_layout.h_pad": 0.04,
+}
+
+# Okabe-Ito 色盲友好调色板
+PALETTE = [
+    "#0072B2",  # 蓝
+    "#D55E00",  # 朱红
+    "#009E73",  # 绿
+    "#CC79A7",  # 粉紫
+    "#E69F00",  # 橙
+    "#56B4E9",  # 天蓝
+    "#F0E442",  # 黄
+    "#000000",  # 黑
+]
+
+SINGLE_COL_IN = 3.5
+DOUBLE_COL_IN = 7.2
+
+
+@dataclass
+class PublicationFigure:
+    figure_id: str  # Fig1, Fig2, ...
+    kind: str
+    title_zh: str
+    legend_zh: str  # 自动生成的图注（中文，供论文使用）
+    png: bytes
+    svg: bytes
+    width_in: float
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def _save(fig: Any) -> tuple[bytes, bytes]:
+    import io
+
+    buf_png = io.BytesIO()
+    fig.savefig(buf_png, format="png")
+    buf_svg = io.BytesIO()
+    fig.savefig(buf_svg, format="svg")
+    plt.close(fig)
+    return buf_png.getvalue(), buf_svg.getvalue()
+
+
+def _series(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return list(data.get("series") or [])
+
+
+def _fmt_p(p: float | None) -> str:
+    if p is None:
+        return "p = n/a"
+    return "p < 0.001" if p < 0.001 else f"p = {p:.3f}"
+
+
+# --------------------------------------------------------------------------- #
+# 各图型渲染                                                                   #
+# --------------------------------------------------------------------------- #
+
+
+def _require_series(data: dict[str, Any], kind: str) -> list[dict[str, Any]]:
+    s = _series(data)
+    if not s:
+        raise ValueError(f"{kind}: empty series")
+    return s
+
+
+def _render_roc(data: dict[str, Any]) -> tuple[Any, str]:
+    fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, SINGLE_COL_IN))
+    for i, s in enumerate(_require_series(data, "roc")):
+        color = PALETTE[i % len(PALETTE)]
+        auc = s.get("auc")
+        label = f"{s['model_key']} (AUC = {auc:.3f})" if auc is not None else s["model_key"]
+        ax.plot(s["fpr"], s["tpr"], color=color, lw=1.4, label=label)
+    ax.plot([0, 1], [0, 1], ls="--", color="grey", lw=0.8, label="Chance")
+    ax.set_xlim(-0.01, 1.01)
+    ax.set_ylim(-0.01, 1.01)
+    ax.set_aspect("equal")
+    ax.set_xlabel("1 − Specificity (False positive rate)")
+    ax.set_ylabel("Sensitivity (True positive rate)")
+    ax.legend(loc="lower right", frameon=False)
+    models = ", ".join(s["model_key"] for s in _series(data))
+    legend = (
+        f"Receiver operating characteristic (ROC) curves for {models}. "
+        "Diagonal dashed line indicates chance level (AUC = 0.5). AUC values are "
+        "cross-validated means."
+    )
+    return fig, legend
+
+
+def _render_pr(data: dict[str, Any]) -> tuple[Any, str]:
+    fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, SINGLE_COL_IN))
+    for i, s in enumerate(_require_series(data, "figure")):
+        color = PALETTE[i % len(PALETTE)]
+        auprc = s.get("auprc")
+        label = f"{s['model_key']} (AUPRC = {auprc:.3f})" if auprc is not None else s["model_key"]
+        ax.plot(s["recall"], s["precision"], color=color, lw=1.4, label=label)
+    prev = data.get("prevalence")
+    if prev is not None:
+        ax.axhline(float(prev), ls="--", color="grey", lw=0.8, label=f"Baseline ({prev:.2f})")
+    ax.set_xlim(-0.01, 1.01)
+    ax.set_ylim(-0.01, 1.05)
+    ax.set_xlabel("Recall (Sensitivity)")
+    ax.set_ylabel("Precision (Positive predictive value)")
+    ax.legend(loc="upper right", frameon=False)
+    legend = (
+        "Precision–recall curves. Dashed line indicates the no-skill baseline equal to "
+        "outcome prevalence. AUPRC values are derived from the pooled cross-validated "
+        "ROC artefact."
+    )
+    return fig, legend
+
+
+def _render_calibration(data: dict[str, Any]) -> tuple[Any, str]:
+    fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, SINGLE_COL_IN))
+    for i, s in enumerate(_require_series(data, "figure")):
+        color = PALETTE[i % len(PALETTE)]
+        ax.plot(
+            s["prob_pred"],
+            s["prob_true"],
+            marker="o",
+            ms=3.5,
+            lw=1.2,
+            color=color,
+            label=s["model_key"],
+        )
+    ax.plot([0, 1], [0, 1], ls="--", color="grey", lw=0.8, label="Perfect calibration")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_aspect("equal")
+    ax.set_xlabel("Predicted probability")
+    ax.set_ylabel("Observed proportion")
+    ax.legend(loc="upper left", frameon=False)
+    legend = (
+        "Calibration plots (reliability diagrams). Points closer to the diagonal indicate "
+        "better agreement between predicted risk and observed outcome frequency."
+    )
+    return fig, legend
+
+
+def _render_dca(data: dict[str, Any]) -> tuple[Any, str]:
+    fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, SINGLE_COL_IN * 0.8))
+    for i, s in enumerate(_require_series(data, "figure")):
+        color = PALETTE[i % len(PALETTE)]
+        ax.plot(s["thresholds"], s["net_benefit"], color=color, lw=1.4, label=s["model_key"])
+    treat_all = data.get("treat_all") or {}
+    if treat_all:
+        ax.plot(
+            treat_all["thresholds"], treat_all["net_benefit"], ls="--", color="grey", lw=0.9,
+            label="Treat all",
+        )
+    ax.axhline(0, ls=":", color="black", lw=0.8, label="Treat none")
+    ax.set_ylim(min(-0.02, ax.get_ylim()[0]), None)
+    ax.set_xlabel("Threshold probability")
+    ax.set_ylabel("Net benefit")
+    ax.legend(loc="upper right", frameon=False)
+    legend = (
+        "Decision curve analysis. Net benefit of each model across threshold probabilities "
+        "compared with the strategies of treating all patients or treating none."
+    )
+    return fig, legend
+
+
+def _render_confusion(data: dict[str, Any]) -> tuple[Any, str]:
+    models = list(data.get("models") or [])
+    if not models:
+        raise ValueError("no confusion matrices")
+    fig, axes = plt.subplots(1, len(models), figsize=(2.2 * len(models), 2.4))
+    axes_list = [axes] if len(models) == 1 else list(axes)
+    for ax, m in zip(axes_list, models, strict=True):
+        matrix = np.asarray(m["matrix"], dtype=float)
+        labels = [str(x) for x in m.get("labels", [0, 1])]
+        im = ax.imshow(matrix, cmap="Blues", vmin=0)
+        total = matrix.sum()
+        for (i, j), v in np.ndenumerate(matrix):
+            pct = v / total * 100 if total else 0
+            ax.text(j, i, f"{int(v)}\n({pct:.1f}%)", ha="center", va="center", fontsize=7)
+        ax.set_xticks(range(len(labels)), labels)
+        ax.set_yticks(range(len(labels)), labels)
+        ax.set_xlabel("Predicted")
+        ax.set_ylabel("Observed")
+        ax.set_title(str(m["model_key"]))
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+    fig.colorbar(im, ax=axes_list, fraction=0.046, pad=0.04, label="Count")
+    legend = (
+        "Confusion matrices at the default classification threshold (0.5). Rows are observed "
+        "classes, columns predicted classes; cell annotations show counts and column percentages."
+    )
+    return fig, legend
+
+
+def _render_km(data: dict[str, Any]) -> tuple[Any, str]:
+    """KM 曲线 + number-at-risk 表（期刊 KM 图的标志性元素）。"""
+    series = _require_series(data, "km")
+    risk_groups = [s for s in series if s.get("group") != "总体"]
+    use_risk = bool(risk_groups)
+    to_plot = risk_groups if use_risk else series
+    at_risk = data.get("at_risk") if use_risk else None
+
+    # 无 at-risk 表时按单栏版面；有表时双栏
+    width_in = DOUBLE_COL_IN if at_risk else SINGLE_COL_IN
+    fig = plt.figure(figsize=(width_in, 3.8 if at_risk else 3.5), layout="constrained")
+    gs = fig.add_gridspec(2, 1, height_ratios=[4, 1.1] if at_risk else [1, 0])
+    ax = fig.add_subplot(gs[0])
+    axr = fig.add_subplot(gs[1], sharex=ax) if at_risk else None
+
+    model_keys: list[str] = []
+    for s in to_plot:
+        if s["model_key"] not in model_keys:
+            model_keys.append(s["model_key"])
+    # 只画第一个有风险分组模型的曲线，避免多模型叠加不可读
+    km_model = model_keys[0] if model_keys else None
+    for i, s in enumerate(to_plot):
+        if s["model_key"] != km_model:
+            continue
+        color = PALETTE[i % len(PALETTE)]
+        n, ne = s.get("n"), s.get("n_events")
+        label = s["group"]
+        if n is not None:
+            label += f" (n = {n}, events = {ne if ne is not None else 'n/a'})"
+        ax.step(s["times"], s["survival"], where="post", color=color, lw=1.5, label=label)
+        if s.get("ci_lower") and s.get("ci_upper"):
+            ax.fill_between(
+                s["times"], s["ci_lower"], s["ci_upper"], step="post",
+                color=color, alpha=0.15, lw=0,
+            )
+    ax.set_ylim(0, 1.02)
+    ax.set_xlim(0, None)
+    ax.set_xlabel("Time" if not at_risk else "")
+    ax.set_ylabel("Survival probability")
+    ax.legend(loc="upper right", frameon=False)
+    logrank_p = (at_risk or {}).get("logrank_p")
+    if logrank_p is not None:
+        ax.text(
+            0.98, 0.62, f"Log-rank {_fmt_p(logrank_p)}",
+            transform=ax.transAxes, ha="right", va="top", fontsize=7,
+        )
+
+    if at_risk and axr is not None:
+        times = at_risk["times"]
+        counts = at_risk["counts"]
+        group_names = list(counts.keys())
+        axr.set_xlim(ax.get_xlim())
+        axr.set_ylim(-0.5, len(group_names) - 0.5)
+        axr.set_yticks(range(len(group_names)), group_names)
+        axr.set_xticks(times, [f"{t:.0f}" for t in times])
+        axr.set_xlabel("Number at risk")
+        axr.tick_params(axis="x", length=0, pad=2)
+        axr.tick_params(axis="y", length=0, pad=2)
+        for gi, g in enumerate(group_names):
+            for ti, c in enumerate(counts[g]):
+                axr.text(times[ti], gi, str(c), ha="center", va="center", fontsize=7)
+        for spine in axr.spines.values():
+            spine.set_visible(False)
+        axr.grid(False)
+        # 顶部一条细线分隔
+        axr.axhline(len(group_names) - 0.5, color="black", lw=0.6)
+
+    legend = (
+        f"Kaplan–Meier survival curves stratified by median predicted risk ({km_model}). "
+        "Shaded bands indicate 95% confidence intervals; the table below reports the "
+        "number of patients at risk at each time point."
+    )
+    if logrank_p is not None:
+        legend += f" Log-rank test {_fmt_p(logrank_p)}."
+    return fig, legend
+
+
+def _render_forest_generic(
+    categories: list[str],
+    lows: list[float],
+    highs: list[float],
+    points: list[float],
+    x_label: str,
+    log_scale: bool,
+    ref_line: float | None,
+) -> tuple[Any, str]:
+    fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, max(2.2, 0.32 * len(categories) + 1.0)))
+    y = np.arange(len(categories))
+    pts = np.asarray(points, dtype=float)
+    ax.errorbar(
+        pts, y,
+        xerr=[pts - np.asarray(lows, dtype=float), np.asarray(highs, dtype=float) - pts],
+        fmt="s", ms=4, capsize=3, lw=1.0, color=PALETTE[0], ecolor=PALETTE[0],
+    )
+    if ref_line is not None:
+        ax.axvline(ref_line, ls="--", color="grey", lw=0.8)
+    if log_scale:
+        ax.set_xscale("log")
+    ax.set_yticks(y, categories)
+    ax.invert_yaxis()
+    ax.set_xlabel(x_label)
+    # 右侧数值列：点估计 (95% CI)，用轴坐标系定位在轴外，constrained_layout 自动留白
+    ax.text(
+        1.02, 1.0, "Estimate (95% CI)", transform=ax.transAxes, ha="left", va="bottom",
+        fontsize=6.5, fontweight="bold",
+    )
+    for yi, (lo, hi, pt) in enumerate(zip(lows, highs, points, strict=True)):
+        ax.text(
+            1.02, yi, f"{pt:.3f} ({lo:.3f}–{hi:.3f})",
+            transform=ax.get_yaxis_transform(), ha="left", va="center", fontsize=6.5,
+        )
+    legend = (
+        "Forest plot. Squares indicate point estimates; horizontal bars denote 95% confidence "
+        "intervals; the dashed line marks the null value. "
+        "Numeric estimates are listed on the right."
+    )
+    return fig, legend
+
+
+def _render_cindex_forest(data: dict[str, Any]) -> tuple[Any, str]:
+    rows = list(data.get("rows") or [])
+    if not rows:
+        raise ValueError("no c-index rows")
+    return _render_forest_generic(
+        [str(r["model_key"]) for r in rows],
+        [float(r["ci_lower"]) for r in rows],
+        [float(r["ci_upper"]) for r in rows],
+        [float(r["c_index"]) for r in rows],
+        "Concordance index (C-index)",
+        False,
+        0.5,
+    )
+
+
+def _render_hr_forest(data: dict[str, Any]) -> list[tuple[Any, str]]:
+    """HR 森林图：每个模型单独一张（修复原版只取首个模型的缺陷）。"""
+    out = []
+    for m in data.get("models") or []:
+        rows = list(m.get("rows") or [])
+        if not rows:
+            continue
+        fig, legend = _render_forest_generic(
+            [str(r["feature"]) for r in rows],
+            [float(r["ci_lower"]) for r in rows],
+            [float(r["ci_upper"]) for r in rows],
+            [float(r["hr"]) for r in rows],
+            "Hazard ratio (log scale)",
+            True,
+            1.0,
+        )
+        fig.axes[0].set_title(f"{m['model_key']}", loc="left", fontsize=8)
+        out.append((fig, f"Hazard ratios from {m['model_key']}. " + legend))
+    return out
+
+
+def _render_feature_importance(data: dict[str, Any]) -> tuple[Any, str]:
+    features = [str(f) for f in data.get("features") or []]
+    series = _series(data)
+    if not features or not series:
+        raise ValueError("no importance data")
+    fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, max(2.0, 0.28 * len(features) + 0.8)))
+    y = np.arange(len(features))
+    width = 0.8 / len(series)
+    for i, s in enumerate(series):
+        ax.barh(y + i * width, s["values"], height=width * 0.9, color=PALETTE[i % len(PALETTE)],
+                label=str(s["model_key"]))
+    ax.set_yticks(y + width * (len(series) - 1) / 2, features)
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1)
+    ax.set_xlabel("Normalized importance")
+    ax.legend(loc="lower right", frameon=False)
+    legend = (
+        "Feature importance (normalized to [0, 1] per model). Higher values indicate stronger "
+        "contribution to the model's predictions."
+    )
+    return fig, legend
+
+
+def _render_scatter(data: dict[str, Any]) -> tuple[Any, str]:
+    series = _require_series(data, "figure")
+    fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, SINGLE_COL_IN))
+    all_vals: list[float] = []
+    for i, s in enumerate(series):
+        color = PALETTE[i % len(PALETTE)]
+        all_vals += list(s["y_true"]) + list(s["y_pred"])
+        rmse = s.get("rmse")
+        label = f"{s['model_key']} (RMSE = {rmse:.3f})" if rmse is not None else s["model_key"]
+        ax.scatter(s["y_true"], s["y_pred"], s=6, alpha=0.5, color=color, label=label, lw=0)
+    lo, hi = min(all_vals), max(all_vals)
+    pad = (hi - lo) * 0.05
+    ax.plot([lo - pad, hi + pad], [lo - pad, hi + pad], ls="--", color="grey", lw=0.8,
+            label="Identity")
+    ax.set_xlabel("Observed value")
+    ax.set_ylabel("Predicted value")
+    ax.legend(loc="upper left", frameon=False)
+    legend = (
+        "Predicted versus observed values from cross-validation. Points on the diagonal "
+        "indicate perfect agreement; RMSE is the cross-validated mean."
+    )
+    return fig, legend
+
+
+def _render_residual(data: dict[str, Any]) -> tuple[Any, str]:
+    series = _require_series(data, "residual_plot")
+    fig, ax = plt.subplots(figsize=(SINGLE_COL_IN, SINGLE_COL_IN * 0.8))
+    for i, s in enumerate(series):
+        color = PALETTE[i % len(PALETTE)]
+        ax.scatter(s["fitted"], s["residuals"], s=6, alpha=0.5, color=color,
+                   label=s["model_key"], lw=0)
+    ax.axhline(0, ls="--", color="grey", lw=0.8)
+    ax.set_xlabel("Fitted value")
+    ax.set_ylabel("Residual")
+    ax.legend(loc="upper right", frameon=False)
+    legend = (
+        "Residual versus fitted plots. Residuals should scatter randomly around zero without "
+        "systematic patterns; funnelling suggests heteroscedasticity."
+    )
+    return fig, legend
+
+
+# --------------------------------------------------------------------------- #
+# 公共入口                                                                     #
+# --------------------------------------------------------------------------- #
+
+_KIND_TITLES: dict[str, tuple[str, str]] = {
+    # kind -> (中文名, 文件名词)
+    "roc": ("ROC 曲线", "ROC"),
+    "pr_curve": ("精确率-召回率曲线", "PR_curve"),
+    "calibration": ("校准曲线", "Calibration"),
+    "dca": ("决策曲线", "DCA"),
+    "confusion_matrix": ("混淆矩阵", "Confusion"),
+    "km": ("Kaplan-Meier 生存曲线", "KM"),
+    "cindex_forest": ("C-index 森林图", "Cindex_forest"),
+    "hr_forest": ("风险比森林图", "HR_forest"),
+    "feature_importance": ("特征重要性", "Feature_importance"),
+    "prediction_scatter": ("预测值-观测值散点图", "Pred_obs_scatter"),
+    "residual_plot": ("残差图", "Residuals"),
+}
+
+# 期刊图序的惯例顺序：主结局图在前，诊断图在后
+_PREFERRED_ORDER = [
+    "km", "roc", "pr_curve", "calibration", "dca", "cindex_forest", "hr_forest",
+    "confusion_matrix", "feature_importance", "prediction_scatter", "residual_plot",
+]
+
+
+def render_figures(charts: list[dict[str, Any]]) -> list[PublicationFigure]:
+    """把一批 ChartAsset 渲染为期刊级图集（按惯例排序，自动编号 Fig1…）。
+
+    期刊样式通过 ``plt.rc_context`` 作用域化，渲染结束后还原全局 rcParams，
+    不影响同进程的报告 PNG 渲染（chart_png 使用 Noto Sans CJK 优先）。
+    """
+    with plt.rc_context(_RC):  # type: ignore[arg-type]  # matplotlib 的 Literal 键签名
+        return _render_figures_inner(charts)
+
+
+def _render_figures_inner(charts: list[dict[str, Any]]) -> list[PublicationFigure]:
+    by_kind: dict[str, list[dict[str, Any]]] = {}
+    for c in charts:
+        by_kind.setdefault(c.get("kind", ""), []).append(c)
+    ordered_kinds = [k for k in _PREFERRED_ORDER if k in by_kind]
+    ordered_kinds += [k for k in by_kind if k not in _PREFERRED_ORDER]
+
+    figures: list[PublicationFigure] = []
+    for kind in ordered_kinds:
+        for chart in by_kind[kind]:
+            data = chart.get("data") or {}
+            rendered: list[tuple[Any, str, float]] = []
+            try:
+                if kind == "roc":
+                    f, lg = _render_roc(data)
+                    rendered = [(f, lg, SINGLE_COL_IN)]
+                elif kind == "pr_curve":
+                    f, lg = _render_pr(data)
+                    rendered = [(f, lg, SINGLE_COL_IN)]
+                elif kind == "calibration":
+                    f, lg = _render_calibration(data)
+                    rendered = [(f, lg, SINGLE_COL_IN)]
+                elif kind == "dca":
+                    f, lg = _render_dca(data)
+                    rendered = [(f, lg, SINGLE_COL_IN)]
+                elif kind == "confusion_matrix":
+                    f, lg = _render_confusion(data)
+                    rendered = [(f, lg, 2.2 * max(1, len(data.get("models") or [])))]
+                elif kind == "km":
+                    f, lg = _render_km(data)
+                    w = DOUBLE_COL_IN if data.get("at_risk") else SINGLE_COL_IN
+                    rendered = [(f, lg, w)]
+                elif kind == "cindex_forest":
+                    f, lg = _render_cindex_forest(data)
+                    rendered = [(f, lg, SINGLE_COL_IN)]
+                elif kind == "hr_forest":
+                    for f, lg in _render_hr_forest(data):
+                        rendered.append((f, lg, SINGLE_COL_IN))
+                elif kind == "feature_importance":
+                    f, lg = _render_feature_importance(data)
+                    rendered = [(f, lg, SINGLE_COL_IN)]
+                elif kind == "prediction_scatter":
+                    f, lg = _render_scatter(data)
+                    rendered = [(f, lg, SINGLE_COL_IN)]
+                elif kind == "residual_plot":
+                    f, lg = _render_residual(data)
+                    rendered = [(f, lg, SINGLE_COL_IN)]
+            except Exception:
+                for f, _, _ in rendered:
+                    plt.close(f)
+                continue  # 单图失败不阻断整包（docs/10 §5）
+            for f, lg, width in rendered:
+                png, svg = _save(f)
+                title_zh, file_stem = _KIND_TITLES.get(kind, (kind, kind))
+                figures.append(
+                    PublicationFigure(
+                        figure_id="",  # 稍后统一编号
+                        kind=kind,
+                        title_zh=title_zh,
+                        legend_zh=lg,
+                        png=png,
+                        svg=svg,
+                        width_in=width,
+                        extra={"file_stem": file_stem},
+                    )
+                )
+    for idx, fig in enumerate(figures, start=1):
+        fig.figure_id = f"Fig{idx}"
+    return figures
+
+
+def build_legends_markdown(figures: list[PublicationFigure], *, task_type: str) -> str:
+    """生成 legends.md：按图序列出中英文图注，供论文 Methods/Legends 直接取用。"""
+    lines = [f"# Figure Legends ({task_type})", ""]
+    for f in figures:
+        stem = f.extra.get("file_stem", f.kind)
+        lines.append(f"## {f.figure_id}. {f.title_zh}")
+        lines.append("")
+        width_note = f"{f.width_in:.1f} in 宽，300 dpi"
+        lines.append(f"- 文件：`{f.figure_id}_{stem}.png` / `.svg`（{width_note}）")
+        lines.append(f"- English legend: {f.legend_zh}")
+        lines.append("")
+    return "\n".join(lines)

@@ -62,7 +62,11 @@ def _km_by_risk(
     event: np.ndarray[Any, Any],
     time: np.ndarray[Any, Any],
 ) -> dict[str, Any]:
-    """按中位风险分层的 KM 曲线（docs/09 §3）；50 点分位数网格控制 JSON 体积。"""
+    """按中位风险分层的 KM 曲线（docs/09 §3）；50 点分位数网格控制 JSON 体积。
+
+    T-FEAT（期刊级图表）：额外输出固定时间点的 at-risk 人数表与 log-rank p，
+    供渲染层画 number-at-risk 表与 p 值标注（REV: 期刊 KM 图必备元素）。
+    """
     median = float(np.median(risk))
     groups = []
     for name, mask in (("低风险", risk <= median), ("高风险", risk > median)):
@@ -75,9 +79,38 @@ def _km_by_risk(
                 "name": name,
                 "times": grid.tolist(),
                 "survival": kmf.survival_function_at_times(grid).to_numpy().tolist(),
+                "n": int(mask.sum()),
+                "n_events": int(np.asarray(event[mask]).sum()),
             }
         )
-    return {"groups": groups, "split": "median", "median_risk": median}
+    # number-at-risk：按全样本时间的等距分位点取 6 个时间点
+    at_risk_times = np.quantile(time, [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]).tolist()
+    at_risk: dict[str, list[int]] = {}
+    for g in groups:
+        name = g["name"]
+        mask = (risk <= median) if name == "低风险" else (risk > median)
+        at_risk[name] = [int((time[mask] >= t).sum()) for t in at_risk_times]
+    # log-rank 检验（两组）
+    logrank_p: float | None = None
+    if len(groups) == 2:
+        try:
+            from lifelines.statistics import logrank_test
+
+            lo, hi = risk <= median, risk > median
+            res = logrank_test(
+                time[lo], time[hi], event_observed=event[lo], event_observed2=event[hi]
+            )
+            logrank_p = float(res.p_value)
+        except Exception:
+            logrank_p = None
+    return {
+        "groups": groups,
+        "split": "median",
+        "median_risk": median,
+        "at_risk_times": at_risk_times,
+        "at_risk": at_risk,
+        "logrank_p": logrank_p,
+    }
 
 
 class KmAdapter:
