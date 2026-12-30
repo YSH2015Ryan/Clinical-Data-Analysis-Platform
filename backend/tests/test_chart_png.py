@@ -22,8 +22,16 @@ def test_cjk_font_detected_and_in_chain() -> None:
 def test_font_family_is_list_for_per_glyph_fallback() -> None:
     # matplotlib 只对 family 列表做逐字形回退；设成 'sans-serif' 字符串会整体
     # 切换到首个字体（Arial）而丢失中文字形
-    assert isinstance(matplotlib.rcParams["font.family"], list)
-    assert any("Arial" in str(f) for f in matplotlib.rcParams["font.family"])
+    chain = matplotlib.rcParams["font.family"]
+    assert isinstance(chain, list)
+    # 链中每个字体都须在本机真实存在（否则 findfont 每次渲染告警刷屏）；
+    # 至少一个西文字体（Arial/Helvetica/DejaVu 均可——Linux CI 无 Arial）+ CJK 字体
+    from matplotlib import font_manager
+
+    available = {f.name for f in font_manager.fontManager.ttflist}
+    assert all(f in available for f in chain), f"字体链含本机不存在的字体: {chain}"
+    assert any(f in ("Arial", "Helvetica", "DejaVu Sans") for f in chain), chain
+    assert _CJK_FONT in chain
 
 
 def test_chinese_feature_names_render() -> None:

@@ -60,11 +60,15 @@ _CJK_FONT = _detect_cjk_font()
 # matplotlib ≥3.6 只对 family 列表做逐字形回退；rcParams 的 sans-serif 列表仅在
 # 首个字体不存在时整体切换，不按字符回退（T-FIX：中文标签乱码修复）。
 # 只放入本机实际存在的西文字体，否则 matplotlib 每次渲染都打 findfont 警告刷屏日志。
+# Linux 发行版通常没有 Arial/Helvetica，但有 Liberation Sans（Arial 度量兼容）或 DejaVu。
 _available_fonts = {f.name for f in font_manager.fontManager.ttflist}
-_FAMILY_CHAIN = [f for f in ("Arial", "Helvetica") if f in _available_fonts]
+_FAMILY_CHAIN = [f for f in ("Arial", "Helvetica", "Liberation Sans") if f in _available_fonts]
+if not _FAMILY_CHAIN:
+    _FAMILY_CHAIN.append("DejaVu Sans")  # 兜底西文（matplotlib 自带，必然存在）
 if _CJK_FONT:
     _FAMILY_CHAIN.append(_CJK_FONT)
-_FAMILY_CHAIN.append("DejaVu Sans")
+if "DejaVu Sans" not in _FAMILY_CHAIN:
+    _FAMILY_CHAIN.append("DejaVu Sans")
 
 # ---- 期刊级样式（作用域化：不污染全局 rcParams）----
 # 注意：不能在模块级 rcParams.update()。matplotlib rcParams 是进程全局状态，
