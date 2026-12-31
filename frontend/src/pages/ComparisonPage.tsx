@@ -53,11 +53,11 @@ function openFigurePackageDialog(
   const extra: FigureFormat[] = [];
   let lang: "zh" | "en" = currentLang.toLowerCase().startsWith("en") ? "en" : "zh";
   Modal.confirm({
-    title: t("figpkg.title"),
+    title: t("comparison.figpkg.title"),
     width: 480,
     content: (
       <div>
-        <p style={{ marginBottom: 6 }}>{t("figpkg.formatsLabel")}</p>
+        <p style={{ marginBottom: 6 }}>{t("comparison.figpkg.formatsLabel")}</p>
         {(["pdf", "eps", "tiff"] as FigureFormat[]).map((f) => (
           <Checkbox
             key={f}
@@ -69,23 +69,23 @@ function openFigurePackageDialog(
               if (!e.target.checked && idx >= 0) extra.splice(idx, 1);
             }}
           >
-            {t(`figpkg.${f}`)}
+            {t(`comparison.figpkg.${f}`)}
           </Checkbox>
         ))}
-        <p style={{ margin: "10px 0 6px" }}>{t("figpkg.langLabel")}</p>
+        <p style={{ margin: "10px 0 6px" }}>{t("comparison.figpkg.langLabel")}</p>
         <Checkbox
           defaultChecked={lang === "en"}
           onChange={(e) => {
             lang = e.target.checked ? "en" : "zh";
           }}
         >
-          {t("figpkg.langEn")}
+          {t("comparison.figpkg.langEn")}
         </Checkbox>
-        <p style={{ marginTop: 10, fontSize: 12, color: "#666" }}>{t("figpkg.note")}</p>
+        <p style={{ marginTop: 10, fontSize: 12, color: "#666" }}>{t("comparison.figpkg.note")}</p>
       </div>
     ),
-    okText: t("figpkg.download"),
-    cancelText: t("common.cancel"),
+    okText: t("comparison.figpkg.download"),
+    cancelText: t("common.action.cancel"),
     onOk: () =>
       downloadFiguresZip(runId, { formats: extra, lang }).catch((e) =>
         message.error((e as ApiError).message || t("comparison.figuresFailed")),

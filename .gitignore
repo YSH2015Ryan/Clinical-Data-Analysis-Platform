@@ -56,3 +56,9 @@ backend/pytest-of-*/
 backend/tmp*
 
 backend/requirements*.lock.txt.bak
+
+# Playwright E2E artifacts (frontend/)
+frontend/test-results/
+frontend/playwright-report/
+frontend/playwright/.auth/
+frontend/blob-report/

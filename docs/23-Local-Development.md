@@ -84,6 +84,18 @@ docker compose -f docker-compose.dev.yml down -v
 4. 报告：断 `workers/report_tasks.py` / `engines/reporting/context.py`;HTML 报告可从 MinIO 控制台直接下载核对。
 5. LLM 相关(T6.6 之后）:`.env.dev` 切 `OLLAMA_BASE_URL`;调不通时先看 `docker compose ... logs api | grep -i llm`。
 
+### 6.1 自动化 E2E（Playwright，提交前必跑）
+
+```bash
+# 前置：API(8000) + celery worker + Vite(5173) + Postgres + Redis 全部就绪
+cd frontend && npx playwright install chromium   # 首次
+npm run test:e2e                                 # 6 用例 ≈2.5 min，失败自动截图+trace 到 test-results/
+```
+
+- 账号：`admin@example.com` / `e2e2@example.com`（密码见 `e2e/helpers.ts`），分摊 5 次/5 分钟的登录限流；`global-setup` 会预清 `cdap:login:*`。
+- 用例覆盖面与断言阈值见 `docs/19` §8；每个用例开头 `apiLogin(context)`，**不要用 storageState**（refresh token rotation）。
+- 它抓过的真实 bug 记录在根目录 `RELEASE_CHECKLIST.md` 附表。
+
 ## 7. Windows 特有坑
 
 - **热重载不生效**:compose 里已设 `WATCHFILES_FORCE_POLLING=true`(Docker Desktop 挂载不传 inotify 事件)；若仍不灵，确认改的是 `backend/app/`(已挂载）而非其他目录。

@@ -77,11 +77,11 @@
 
 ## 8. 前端测试
 
-- 组件：Testing Library（QualityReportPanel 分级渲染、向导步骤流转）。
-- 国际化资源：中英文 key 层级一致、无空翻译、插值变量一致；图表标签覆盖两种语言。
+- 组件：Testing Library（QualityReportPanel 分级渲染、向导步骤流转、ReportsPage 列表/创建/失败原因 Tooltip、AnalysisWizardPage 单页确认模式的 payload 组装/回退/校验）。
+- 国际化资源：中英文 key 层级一致、无空翻译、插值变量一致；图表标签覆盖两种语言；**静态键检查**——扫描源码所有字面量 `t("ns.key")` 断言存在于资源（回归：图包对话框曾显示原始键名 `figpkg.title`）。
 - 语言偏好：`zh-TW → zh-CN`、`en-US → en`、未知语言回退中文；显式选择持久化，localStorage 不可用不崩溃；AntD/dayjs/HTML 元数据同步。
 - 业务兼容：中英文界面提交的数据准备 value 完全一致；RV802 正则不变；旧门禁/泄漏中文控制流在 T9.4 前保持兼容。
-- E2E：Playwright 跑 01 章场景 A/B/C（CI nightly，本地 compose 环境）；双语路由 smoke 无 missing key、控制台错误或英文操作区裁切。
+- E2E（已落地，`frontend/e2e/`，`npm run test:e2e`，Chromium headless，6 用例 ≈2.5 min）：扁平 CSV 一键分析、真实布局 Excel 组间比较、预测报告（摘要四要素 + 性能表 + 内嵌图 ≥3 张且 ≥500px）、组间比较报告（Table 1/SMD/结局/亚组 + 内嵌图 ≥4 张）、图包下载（zip 文件名解析，PNG ≥1000px）、PDF 无 Pango 返回 400。**每条测试 `apiLogin` 注入 cookie**（后端 refresh 走 rotation，storageState 复用会失效）。CI 暂无后端，提交前本地必跑；双语路由 smoke 仍为手动项。
 
 ## 9. 覆盖率门槛
 

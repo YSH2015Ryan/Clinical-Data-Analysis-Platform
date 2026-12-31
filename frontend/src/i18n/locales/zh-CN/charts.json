@@ -21,5 +21,6 @@
   "predictedValue": "预测值",
   "zeroReference": "零参考线",
   "fittedValue": "拟合值",
-  "residual": "残差"
+  "residual": "残差",
+  "value": "数值"
 }

@@ -6,6 +6,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",
+    // e2e/ 由 Playwright 跑（需要真实后端），vitest 不收集
+    exclude: ["e2e/**", "node_modules/**", "test-results/**", "playwright/**"],
   },
   build: {
     rollupOptions: {

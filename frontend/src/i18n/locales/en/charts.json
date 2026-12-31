@@ -21,5 +21,6 @@
   "predictedValue": "Predicted value",
   "zeroReference": "Zero reference",
   "fittedValue": "Fitted value",
-  "residual": "Residual"
+  "residual": "Residual",
+  "value": "Value"
 }

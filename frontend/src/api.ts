@@ -1254,6 +1254,8 @@ export interface ReportItem {
   status: ReportStatus;
   format: ReportFormat;
   template_key: string;
+  /** 生成失败原因（status=FAILED 时有值）；与后端 ReportOut.error 同源。 */
+  error: string | null;
   created_at: string;
 }
 

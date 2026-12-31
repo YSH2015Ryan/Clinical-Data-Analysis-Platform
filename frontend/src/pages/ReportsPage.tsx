@@ -170,9 +170,15 @@ export default function ReportsPage() {
               {
                 title: t("reports.table.status"),
                 dataIndex: "status",
-                render: (s: ReportItem["status"]) => (
-                  <Tag color={STATUS_COLOR[s]}>{t(`reports.status.${s}`)}</Tag>
-                ),
+                // FAILED 时把后端 error（如 PDF 无 Pango）挂在 Tooltip 上，否则用户只看到"失败"不知原因
+                render: (s: ReportItem["status"], r: ReportItem) =>
+                  s === "FAILED" && r.error ? (
+                    <Tooltip title={r.error}>
+                      <Tag color={STATUS_COLOR[s]}>{t(`reports.status.${s}`)}</Tag>
+                    </Tooltip>
+                  ) : (
+                    <Tag color={STATUS_COLOR[s]}>{t(`reports.status.${s}`)}</Tag>
+                  ),
               },
               { title: t("reports.table.template"), dataIndex: "template_key" },
               {
