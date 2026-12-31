@@ -154,6 +154,11 @@ def _is_normal_or_binary(s: pd.Series) -> bool:
     return s.dropna().nunique() <= 2
 
 
+def _na_effect(measure: str) -> dict[str, Any]:
+    """无法计算时的效应量占位（value/CI 为 None，模板与图表据此显示 n/a）。"""
+    return {"measure": measure, "value": None, "ci_lower": None, "ci_upper": None, "label": "n/a"}
+
+
 def _effect_continuous(
     x: NDArray[np.float64], y: NDArray[np.float64], normal: bool
 ) -> dict[str, Any]:
@@ -382,6 +387,37 @@ def analyse_outcome(
     sub = df[[group_col, outcome]].dropna()
     levels = [str(g) for g in sub[group_col].unique()]
     groups = {lv: sub[sub[group_col].astype(str) == lv][outcome] for lv in levels}
+    if len(levels) < 2:
+        # 单组/空数据：无组间可比性，返回 n/a 而非让 scipy 对退化表给出 p=1.0
+        # （"p=1.0 不显著" 会被误读为两组无差异，真实含义是无法比较）。
+        if kind == "continuous":
+            group_stats = {
+                lv: _summarise(_to_numeric(g).dropna(), normal=False) for lv, g in groups.items()
+            }
+        else:
+            group_stats = {}
+            for lv, g in groups.items():
+                c = _binary_codes(g).dropna()
+                group_stats[lv] = {
+                    "n": len(c),
+                    "events": int(c.sum()),
+                    "rate": float(c.mean()) if len(c) else None,
+                }
+        return OutcomeResult(
+            column=outcome,
+            kind=kind,
+            primary=primary,
+            n_used=len(sub),
+            group_stats=group_stats,
+            test="—",
+            statistic=None,
+            p_value=None,
+            p_adjusted=None,
+            correction="",
+            effect=_na_effect("OR" if kind == "binary" else "Cohen's d"),
+            adjusted=None,
+            adjusted_note="有效组数不足 2，无法进行组间比较",
+        )
     if kind == "continuous":
         vals = {lv: _to_numeric(g).dropna() for lv, g in groups.items()}
         normal = _normal(pd.concat(vals.values()))
@@ -404,6 +440,9 @@ def analyse_outcome(
         group_stats = {lv: _summarise(vals[lv], normal) for lv in levels}
     else:
         codes = {lv: _binary_codes(groups[lv]) for lv in levels}
+        # 编码后全空（如 3 水平有序分类被误标 binary）：不伪造 OR/p
+        if not any(c.notna().any() for c in codes.values()):
+            raise ValueError(f"结局 {outcome} 不是可识别的二分类变量（是/否、有/无、0/1）")
         test, stat, p = _test_binary_groups(codes)
         eff = (
             _effect_binary(codes[levels[0]], codes[levels[1]], levels[0], levels[1])
@@ -424,6 +463,31 @@ def analyse_outcome(
                 "events": int(c.sum()),
                 "rate": float(c.mean()) if len(c) else None,
             }
+    # 结局在所有组内均无变异（连续：全体同值；二分类：各组事件率全 0 或全 1）：
+    # 检验退化（Mann-Whitney 全并列 p=1.0、Welch nan）且效应量恒为 0/1，
+    # 报出"p=1.00, r=0.00" 会被读作"两组无差异"，真实含义是"无信息"。统一返回 n/a。
+    if kind == "continuous":
+        pooled = pd.concat([_to_numeric(g) for g in groups.values()]).dropna()
+        degenerate = len(pooled) == 0 or float(pooled.nunique()) <= 1
+    else:
+        rates = [gs["rate"] for gs in group_stats.values() if gs["rate"] is not None]
+        degenerate = len(rates) < 2 or len(set(rates)) == 1
+    if degenerate:
+        return OutcomeResult(
+            column=outcome,
+            kind=kind,
+            primary=primary,
+            n_used=len(sub),
+            group_stats=group_stats,
+            test="—",
+            statistic=None,
+            p_value=None,
+            p_adjusted=None,
+            correction="",
+            effect={**eff, "value": None, "ci_lower": None, "ci_upper": None, "label": "n/a"},
+            adjusted=None,
+            adjusted_note="结局在各组内无变异，检验与效应量无意义",
+        )
     adjusted, note = _adjusted_effect(df, group_col, outcome, kind, confounders, levels)
     return OutcomeResult(
         column=outcome,
@@ -611,6 +675,12 @@ def run_group_comparison(
     if group_col not in df.columns:
         raise ValueError(f"分组列 {group_col} 不在数据中")
     levels = [str(g) for g in df[group_col].dropna().unique()]
+    if len(levels) < 2:
+        # 分组列全缺失或只有一个水平：没有任何组间比较可做。静默产出空报告
+        # 会让用户拿到"0 个结局"的成品而非明确报错（门禁 4 边界测试抓到）。
+        raise ValueError(
+            f"分组列 {group_col} 有效水平不足 2 个（当前 {len(levels)} 个），无法进行组间比较"
+        )
     table1, smd = compute_table1(df, group_col, baseline_cols)
 
     results: list[OutcomeResult] = []
@@ -632,7 +702,9 @@ def run_group_comparison(
                 )
             )
         except Exception as exc:
-            warnings.append(f"结局 {col} 分析失败（{type(exc).__name__}），已跳过")
+            # ValueError 带用户可读原因（如"不是可识别的二分类变量"）；其他异常只报类型
+            detail = str(exc) if isinstance(exc, ValueError) and str(exc) else type(exc).__name__
+            warnings.append(f"结局 {col} 分析失败（{detail}），已跳过")
 
     # 多重校正：主要结局 Holm，次要 BH
     prim_idx = [i for i, r in enumerate(results) if r.primary]
