@@ -32,9 +32,15 @@ ruff check app tests alembic          # All checks passed
 ruff format --check app tests         # N files already formatted
 mypy app                              # Success: no issues found
 lint-imports                          # Contracts: 2 kept, 0 broken
-# 锁文件同步（CI 会查）
+# 锁文件同步（CI 会查）——注意必须输出到"新文件"，uv 对已存在的目标会复用旧 pin
 uv pip compile pyproject.toml --universal --generate-hashes --extra dev --output-file /tmp/lock.txt
 diff <(grep -v '^\s*#' requirements.lock.txt | sed 's/\r$//') <(grep -v '^\s*#' /tmp/lock.txt | sed 's/\r$//')
+# 红了 = 某个传递依赖在 PyPI 发了新版（与你的改动无关，但 prod 镜像会装到不同版本，必须修）。
+# 修复：三个锁文件都要 --upgrade 重新生成（命令见各文件第 2 行），然后本地装新锁跑一遍 §2.2。
+uv pip compile pyproject.toml --universal --generate-hashes --extra dev --upgrade --output-file requirements.lock.txt
+uv pip compile pyproject.toml --universal --generate-hashes --upgrade --output-file requirements-prod.lock.txt
+uv pip compile pyproject.toml --universal --generate-hashes --extra dev --extra deepsurv --upgrade --output-file requirements-deepsurv.lock.txt
+git diff requirements*.lock.txt     # 应只有变化的那个包，多出一堆就是 pyproject 被动过
 ```
 
 ### 2.2 后端测试（含 DB）
@@ -115,3 +121,4 @@ Chromium headless，约 2.5 min；6 条用例见 `frontend/e2e/`）。CI 无后�
 | love_plot 永远不嵌入报告 | `_embed_images` 只处理 `data.charts` 列表，该图在独立键 `data.love_plot` | 同时处理单图键；E2E 阈值 ≥4 张 |
 | 前端 `ReportItem` 缺 `error` 字段 | 后端加了字段前端类型没同步（契约漂移） | `tsc` 在组件测试构造 FAILED 记录时报错；FAILED 报告现在 Tooltip 显示原因 |
 | 组间比较边界给出误导数值（单组 p=1.0、有序分类 OR=1.00、零方差 r=0.00） | scipy 对退化输入返回"合理"数值，引擎未识别无信息情形 | `TestEdgeCases` 10 个用例；`<2 组`/`无变异`/`非二分类` 三类守卫返回 n/a 或明确报错 |
+| 推送后 CI lint 红，改动与依赖无关 | `wcwidth` 0.9.6→0.9.7 在 PyPI 发布，锁文件同步检查按设计拦截；本地重新生成到已有文件时 uv 复用旧 pin，看起来"没差异" | §2.1 写明用 `--upgrade` 重新生成三个锁文件并本地回归；锁文件头部记录各自的生成命令 |
