@@ -70,3 +70,55 @@ def test_chart_to_b64_returns_data() -> None:
         "data": {"series": [{"model_key": "m", "fpr": [0, 1], "tpr": [0, 1], "auc": 0.7}]},
     }
     assert chart_to_b64(chart)  # type: ignore[arg-type]
+
+
+class TestGroupComparisonKindsFallback:
+    """回归（E2E 抓到）：报告内嵌图渲染器不认识组间比较的 4 种 kind，报告里一张图都没有。
+
+    chart_to_png 对本模块未实现的 kind 回退到 chart_publication 渲染器。
+    """
+
+    def _charts(self) -> dict[str, dict]:
+        return {
+            "love_plot": {"rows": [{"variable": "高脂血症", "smd": 0.7, "imbalanced": True}]},
+            "outcome_forest": {
+                "rows": [
+                    {"column": "术后住院天数", "effect": 0.5, "ci_lower": -0.2, "ci_upper": 1.2}
+                ],
+                "log_scale": False,
+                "x_label": "β",
+            },
+            "outcome_distribution": {
+                "panels": [
+                    {"column": "下床时间", "groups": [{"label": "TRA", "values": [3, 3.5, 4]}]}
+                ],
+                "group_levels": ["TRA"],
+            },
+            "subgroup_forest": {
+                "rows": [
+                    {
+                        "variable": "性别",
+                        "level": "男",
+                        "effect": 20,
+                        "ci_lower": 18,
+                        "ci_upper": 22,
+                        "interaction_p": 0.3,
+                    }
+                ],
+                "log_scale": False,
+                "x_label": "β",
+            },
+        }
+
+    def test_all_group_comparison_kinds_render_in_report(self) -> None:
+        for kind, data in self._charts().items():
+            png = chart_to_png({"kind": kind, "title": "x", "data": data})
+            assert png and png.startswith(b"\x89PNG"), f"{kind} 未渲染"
+
+    def test_fallback_does_not_pollute_global_rcparams(self) -> None:
+        before = list(matplotlib.rcParams["font.family"])
+        chart_to_png({"kind": "love_plot", "title": "x", "data": self._charts()["love_plot"]})
+        assert list(matplotlib.rcParams["font.family"]) == before
+
+    def test_unknown_kind_still_returns_none(self) -> None:
+        assert chart_to_png({"kind": "hologram", "title": "x", "data": {}}) is None

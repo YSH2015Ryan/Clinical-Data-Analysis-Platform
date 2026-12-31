@@ -513,15 +513,24 @@ def assemble_report_payload(db: Any, run: AnalysisRun) -> dict[str, Any]:
 
 
 def _embed_images(context: dict[str, Any]) -> None:
-    """各章节图表 JSON → PNG base64 注入（单数据源：与前端 ECharts 同一 JSON）。"""
+    """各章节图表 JSON → PNG base64 注入（单数据源：与前端 ECharts 同一 JSON）。
+
+    除 ``data.charts`` 列表外，还处理 ``data.love_plot`` 单图（组间比较的基线均衡图
+    放在独立键，此前只注入列表导致该图在报告里永远不出现——E2E 抓到）。
+    """
     for section in context["sections"]:
-        charts = section.get("data", {}).get("charts")
-        if not charts:
-            continue
-        for chart in charts:
-            b64 = chart_to_b64(chart)
+        data = section.get("data", {})
+        charts = data.get("charts")
+        if charts:
+            for chart in charts:
+                b64 = chart_to_b64(chart)
+                if b64:
+                    chart["image_b64"] = b64
+        single = data.get("love_plot")
+        if isinstance(single, dict) and "image_b64" not in single:
+            b64 = chart_to_b64(single)
             if b64:
-                chart["image_b64"] = b64
+                single["image_b64"] = b64
 
 
 def build_context(db: Any, run: AnalysisRun) -> dict[str, Any]:

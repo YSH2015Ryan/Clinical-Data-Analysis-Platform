@@ -278,7 +278,16 @@ def chart_to_png(chart: dict[str, Any]) -> bytes | None:
             return _residual(data)
     except Exception:
         return None  # 单图失败不阻断报告（docs/10 §5 缺数据显示不适用）
-    return None
+    # 本模块未实现的 kind（组间比较的 love_plot / outcome_forest / outcome_distribution /
+    # subgroup_forest 等）回退到期刊级渲染器——否则报告里一张图都没有而文本照常出现，
+    # 且不报任何错（E2E 抓到：组间比较报告 img.chart 计数为 0）。
+    try:
+        from app.engines.reporting.chart_publication import render_figures
+
+        figs = render_figures([chart], formats=("png",))
+        return figs[0].png if figs else None
+    except Exception:
+        return None
 
 
 def chart_to_b64(chart: dict[str, Any]) -> str | None:
