@@ -115,18 +115,31 @@ async def download_figures_zip(
         description="逗号分隔：png,svg,pdf,eps,tiff（png/svg 始终包含）",
     ),
     lang: str = Query(default="zh", description="zh=原始标签；en=英文标签映射（投英文期刊）"),
+    style: str = Query(
+        default="generic",
+        description="期刊样式预设：generic(90/180mm) / cma 中华系列(75/170mm) / oxford(85/170mm)",
+    ),
     user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     """期刊级图包（T-FEAT）：300 dpi PNG + SVG[+PDF/EPS/TIFF] + legends.md + chart_assets.json。
 
     ``?formats=pdf,tiff&lang=en`` → 附带矢量 PDF 和 300 dpi TIFF，标签换英文。
+    ``&style=cma`` → 按《中华医学杂志》栏宽输出（半栏 75 mm / 通栏 170 mm）。
     """
     fmts = tuple(f.strip().lower() for f in formats.split(",") if f.strip())
+    style_key = style.strip().lower() or "generic"
     payload = await report_service.build_figures_zip(
-        db, user, run_id, formats=fmts, lang="en" if lang.lower().startswith("en") else "zh"
+        db,
+        user,
+        run_id,
+        formats=fmts,
+        lang="en" if lang.lower().startswith("en") else "zh",
+        style=style_key,
     )
-    suffix = "_en" if lang.lower().startswith("en") else ""
+    suffix = ("_en" if lang.lower().startswith("en") else "") + (
+        "" if style_key == "generic" else f"_{style_key}"
+    )
     return Response(
         content=payload,
         media_type="application/zip",

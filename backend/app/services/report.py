@@ -112,10 +112,12 @@ def _zip_figures(
     task_type: str,
     formats: tuple[str, ...] = ("png", "svg"),
     lang: str = "zh",
+    style: str = "generic",
 ) -> bytes:
     """同步：ChartAsset 列表 → zip 字节（PNG+SVG[+PDF/EPS/TIFF]+legends.md+原始 JSON）。
 
     ``lang="en"``：用 DEFAULT_LABEL_MAP 把中文标签换成英文（只改显示，不改 chart_assets.json）。
+    ``style``：期刊样式预设（栏宽/字号），见 chart_publication.JOURNAL_STYLES。
     """
     import io
     import json
@@ -123,6 +125,8 @@ def _zip_figures(
 
     from app.engines.reporting.chart_publication import (
         DEFAULT_LABEL_MAP,
+        DEFAULT_STYLE,
+        JOURNAL_STYLES,
         SUPPORTED_FORMATS,
         build_legends_markdown,
         render_figures,
@@ -131,9 +135,17 @@ def _zip_figures(
     formats = tuple(f for f in formats if f in SUPPORTED_FORMATS) or ("png", "svg")
     # png/svg 永远输出（legends 与前端预览依赖）；其余按请求追加
     formats = tuple(dict.fromkeys(("png", "svg", *formats)))
+    if style not in JOURNAL_STYLES:
+        raise AppError(
+            "INVALID_FIGURE_STYLE",
+            400,
+            f"未知期刊样式 {style!r}，可选：{', '.join(JOURNAL_STYLES)}",
+        )
     label_map = DEFAULT_LABEL_MAP if lang == "en" else None
 
-    figures = render_figures(charts, formats=formats, label_map=label_map)
+    figures = render_figures(
+        charts, formats=formats, label_map=label_map, style=style or DEFAULT_STYLE
+    )
     if not figures:
         raise AppError("FIGURE_RENDER_FAILED", 500, "图表渲染失败，请查看 worker 日志")
 
@@ -157,7 +169,11 @@ def _zip_figures(
                     zf.writestr(f"figures/{name}.{fig.extension_for(fmt)}", payload)
         zf.writestr(
             "legends.md",
-            build_legends_markdown(figures, task_type=task_type, label_lang=lang),
+            build_legends_markdown(figures, task_type=task_type, label_lang=lang)
+            + f"\n\n---\n期刊样式：{JOURNAL_STYLES[style or DEFAULT_STYLE]['label']}"
+            f"（单栏 {JOURNAL_STYLES[style or DEFAULT_STYLE]['single_in'] * 25.4:.0f} mm / "
+            f"双栏 {JOURNAL_STYLES[style or DEFAULT_STYLE]['double_in'] * 25.4:.0f} mm；"
+            f"来源：{JOURNAL_STYLES[style or DEFAULT_STYLE]['source']}）\n",
         )
         # 附上原始 ChartAsset JSON（始终为原始中文标签），供复现/二次绘图
         zf.writestr("chart_assets.json", json.dumps(charts, ensure_ascii=False, indent=2))
@@ -171,6 +187,7 @@ async def build_figures_zip(
     *,
     formats: tuple[str, ...] = ("png", "svg"),
     lang: str = "zh",
+    style: str = "generic",
 ) -> bytes:
     """期刊级图包（T-FEAT）：run 的全部 ChartAsset → 300 dpi PNG + SVG[+PDF/EPS/TIFF] + legends.md。
 
@@ -186,6 +203,12 @@ async def build_figures_zip(
         raise AppError("NO_FIGURES", 400, "该运行尚无可渲染的图表（需 COMPLETED 且 compare 完成）")
     run = await get_run(db, user, run_id)
     return await to_thread.run_sync(
-        partial(_zip_figures, task_type=str(run.task_type), formats=formats, lang=lang),
+        partial(
+            _zip_figures,
+            task_type=str(run.task_type),
+            formats=formats,
+            lang=lang,
+            style=style,
+        ),
         charts,
     )

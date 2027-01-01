@@ -19,6 +19,7 @@ import {
   Typography,
   Checkbox,
   Modal,
+  Select,
   message,
 } from "antd";
 import { useEffect, useMemo, useState } from "react";
@@ -28,6 +29,7 @@ import {
   asGroupComparison,
   downloadFiguresZip,
   type FigureFormat,
+  type FigureStyle,
   downloadRunManifest,
   getComparison,
   getRun,
@@ -52,11 +54,25 @@ function openFigurePackageDialog(
 ): void {
   const extra: FigureFormat[] = [];
   let lang: "zh" | "en" = currentLang.toLowerCase().startsWith("en") ? "en" : "zh";
+  let style: FigureStyle = "generic";
   Modal.confirm({
     title: t("comparison.figpkg.title"),
     width: 480,
     content: (
       <div>
+        <p style={{ marginBottom: 6 }}>{t("comparison.figpkg.styleLabel")}</p>
+        <Select<FigureStyle>
+          size="small"
+          style={{ width: "100%", marginBottom: 4 }}
+          defaultValue={style}
+          onChange={(v) => {
+            style = v;
+          }}
+          options={(["generic", "cma", "oxford"] as FigureStyle[]).map((s) => ({
+            value: s,
+            label: t(`comparison.figpkg.style.${s}`),
+          }))}
+        />
         <p style={{ marginBottom: 6 }}>{t("comparison.figpkg.formatsLabel")}</p>
         {(["pdf", "eps", "tiff"] as FigureFormat[]).map((f) => (
           <Checkbox
@@ -87,7 +103,7 @@ function openFigurePackageDialog(
     okText: t("comparison.figpkg.download"),
     cancelText: t("common.action.cancel"),
     onOk: () =>
-      downloadFiguresZip(runId, { formats: extra, lang }).catch((e) =>
+      downloadFiguresZip(runId, { formats: extra, lang, style }).catch((e) =>
         message.error((e as ApiError).message || t("comparison.figuresFailed")),
       ),
   });

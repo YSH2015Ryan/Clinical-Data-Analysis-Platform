@@ -1208,12 +1208,16 @@ export async function downloadRunManifest(runId: string): Promise<void> {
 }
 
 export type FigureFormat = "png" | "svg" | "pdf" | "eps" | "tiff";
+/** 期刊样式预设（栏宽/字号），与后端 chart_publication.JOURNAL_STYLES 同源 */
+export type FigureStyle = "generic" | "cma" | "oxford";
 
 export interface FigurePackageOptions {
   /** 追加格式（png/svg 始终包含） */
   formats?: FigureFormat[];
   /** zh=原始标签（默认）；en=英文标签映射，投英文期刊 */
   lang?: "zh" | "en";
+  /** 期刊样式：generic=Elsevier/Wiley(90/180mm)；cma=中华系列(75/170mm)；oxford=Oxford(85/170mm) */
+  style?: FigureStyle;
 }
 
 /** 期刊级图包（T-FEAT）：300 dpi PNG + SVG[+PDF/EPS/TIFF] + legends.md + 原始 ChartAsset JSON。 */
@@ -1227,6 +1231,7 @@ export async function downloadFiguresZip(
   const params = new URLSearchParams();
   if (options.formats?.length) params.set("formats", options.formats.join(","));
   if (options.lang === "en") params.set("lang", "en");
+  if (options.style && options.style !== "generic") params.set("style", options.style);
   const qs = params.toString();
   const resp = await fetch(`${BASE}/analysis-runs/${runId}/figures.zip${qs ? `?${qs}` : ""}`, {
     headers,
@@ -1237,7 +1242,8 @@ export async function downloadFiguresZip(
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  const suffix = options.lang === "en" ? "-en" : "";
+  const suffix =
+    (options.lang === "en" ? "-en" : "") + (options.style && options.style !== "generic" ? `-${options.style}` : "");
   a.download = `cdap-figures-${runId.slice(0, 8)}${suffix}.zip`;
   a.click();
   URL.revokeObjectURL(url);

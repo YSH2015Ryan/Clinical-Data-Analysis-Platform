@@ -3,10 +3,11 @@
 与 ``chart_png.py`` 共用同一份 ChartAsset JSON（docs/09 §3 单数据源），只替换
 渲染层：面向期刊投稿的排版规范，而非网页缩略图。
 
-规范来源（通用期刊要求，Nature/NEJM/Lancet 投稿指南一致）：
-- 分辨率：位图 ≥300 dpi；同时输出 SVG 矢量供排版软件二次处理；
-- 字体：Arial/Helvetica（回退 DejaVu Sans），正文 7–9 pt；
-- 尺寸：单栏 89 mm（3.5 in）/ 双栏 183 mm（7.2 in）；
+规范来源：
+- 分辨率：位图 ≥300 dpi；同时输出 SVG/PDF/EPS 矢量供排版软件二次处理；
+- 字体：Arial/Helvetica（回退 DejaVu Sans），正文 7–9 pt；PDF/EPS 嵌入 TrueType；
+- 尺寸：按目标期刊的栏宽——通用 90/180 mm（Elsevier、Wiley），中华系列 75/170 mm，
+  Oxford 85/170 mm；见 ``JOURNAL_STYLES``（每条附来源）；
 - 配色：色盲友好调色板（Okabe-Ito）；
 - 坐标轴：四边框去掉顶/右（despine），刻度朝外。
 
@@ -14,6 +15,8 @@
 单图失败不阻断整包（返回 None 并记录原因）。
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -74,7 +77,7 @@ if "DejaVu Sans" not in _FAMILY_CHAIN:
 # 注意：不能在模块级 rcParams.update()。matplotlib rcParams 是进程全局状态，
 # 这里改了 font.family 会把同进程的 chart_png.py 一起改掉，造成跨模块回归。
 # 每个 figure 用 plt.rc_context(_RC) 包裹，渲染结束自动还原。
-_RC = {
+_RC: dict[str, Any] = {
     "font.family": _FAMILY_CHAIN,
     "font.size": 8,
     "axes.titlesize": 9,
@@ -91,6 +94,10 @@ _RC = {
     "ytick.major.width": 0.8,
     "axes.unicode_minus": False,
     "svg.fonttype": "none",  # SVG 保留文本可编辑（期刊排版要求）
+    # PDF/EPS 嵌入 TrueType（Type 42）：Elsevier/Wiley/Lancet 等要求可编辑字体；
+    # matplotlib 默认 Type 3 在部分排版系统显示异常或被投稿系统拒绝。
+    "pdf.fonttype": 42,
+    "ps.fonttype": 42,
     "figure.dpi": 300,
     "savefig.dpi": 300,
     # 期刊要求精确版面宽度（3.5 in 单栏），不能用 bbox_inches="tight" 裁剪
@@ -100,6 +107,17 @@ _RC = {
     "figure.constrained_layout.w_pad": 0.04,
     "figure.constrained_layout.h_pad": 0.04,
 }
+
+# 分层字号（标题 > 正文 > 刻度/图例）。期刊预设按 font_pt / 8 等比缩放全部层级。
+_FONT_SIZE_KEYS = (
+    "font.size",
+    "axes.titlesize",
+    "axes.labelsize",
+    "xtick.labelsize",
+    "ytick.labelsize",
+    "legend.fontsize",
+)
+_FONT_BASE_PT = 8.0  # _RC["font.size"]，预设 font_pt 的参照
 
 # Okabe-Ito 色盲友好调色板
 PALETTE = [
@@ -113,8 +131,41 @@ PALETTE = [
     "#000000",  # 黑
 ]
 
-SINGLE_COL_IN = 3.5
-DOUBLE_COL_IN = 7.2
+_SINGLE_COL_IN_DEFAULT = 3.5
+_DOUBLE_COL_IN_DEFAULT = 7.2
+# 当前生效的版面宽度（in）。render_figures(style=...) 按预设临时覆盖，渲染后还原。
+SINGLE_COL_IN: float = _SINGLE_COL_IN_DEFAULT
+DOUBLE_COL_IN: float = _DOUBLE_COL_IN_DEFAULT
+
+# 期刊样式预设：版面宽度（in）+ 字号（pt）。数值来源见各条目注释；"generic" 同时满足
+# Wiley（80–180 mm）与 Elsevier（单栏 ≥1063 px@300 dpi = 3.54 in），但不满足中华系列。
+# 中文字号略大于西文：CJK 字形在相同 pt 下视觉偏小。
+JOURNAL_STYLES: dict[str, dict[str, Any]] = {
+    "generic": {
+        "label": "通用（Elsevier / Wiley / Lancet）",
+        "single_in": 3.55,  # 90 mm；Elsevier 单栏 ≥1063 px / 300 dpi（3.54 in 恰好 1062，差 1 px）
+        "double_in": 7.08,  # 180 mm 以内（Wiley 上限 180 mm；7.09 in = 180.1 mm 会超出）
+        "font_pt": 8,
+        "source": "Wiley 80–180 mm；Elsevier 单栏 ≥1063 px",
+    },
+    "cma": {
+        # 《中华医学杂志》稿约：半栏图 ≤7.5 cm，通栏图 ≤17.0 cm
+        "label": "中华系列（CMA）",
+        "single_in": 2.95,  # 75 mm
+        "double_in": 6.69,  # 170 mm
+        "font_pt": 7.5,  # 版面窄 16%，字号同步缩小避免拥挤
+        "source": "中华医学杂志稿约 2023：半栏 ≤7.5 cm、通栏 ≤17.0 cm",
+    },
+    "oxford": {
+        # Oxford Journals（J Infect Dis 等）图稿指南：单栏 85 mm，双栏 106–176 mm
+        "label": "Oxford Journals 系列",
+        "single_in": 3.35,  # 85 mm
+        "double_in": 6.69,  # 170 mm（区间中段，兼顾页高）
+        "font_pt": 8,
+        "source": "Oxford Journals figure guidelines: 85 mm / 106–176 mm",
+    },
+}
+DEFAULT_STYLE = "generic"
 
 
 @dataclass
@@ -892,24 +943,57 @@ def _render_subgroup_forest(data: dict[str, Any]) -> tuple[Any, str]:
 # 公共入口                                                                     #
 # --------------------------------------------------------------------------- #
 
-_KIND_TITLES: dict[str, tuple[str, str]] = {
-    # kind -> (中文名, 文件名词)
-    "roc": ("ROC 曲线", "ROC"),
-    "pr_curve": ("精确率-召回率曲线", "PR_curve"),
-    "calibration": ("校准曲线", "Calibration"),
-    "dca": ("决策曲线", "DCA"),
-    "confusion_matrix": ("混淆矩阵", "Confusion"),
-    "km": ("Kaplan-Meier 生存曲线", "KM"),
-    "cindex_forest": ("C-index 森林图", "Cindex_forest"),
-    "hr_forest": ("风险比森林图", "HR_forest"),
-    "feature_importance": ("特征重要性", "Feature_importance"),
-    "prediction_scatter": ("预测值-观测值散点图", "Pred_obs_scatter"),
-    "residual_plot": ("残差图", "Residuals"),
+_KIND_TITLES: dict[str, tuple[str, str, str]] = {
+    # kind -> (中文名, 英文名, 文件名词)
+    "roc": ("ROC 曲线", "ROC curves", "ROC"),
+    "pr_curve": ("精确率-召回率曲线", "Precision-recall curves", "PR_curve"),
+    "calibration": ("校准曲线", "Calibration curves", "Calibration"),
+    "dca": ("决策曲线", "Decision curve analysis", "DCA"),
+    "confusion_matrix": ("混淆矩阵", "Confusion matrix", "Confusion"),
+    "km": ("Kaplan-Meier 生存曲线", "Kaplan-Meier survival curves", "KM"),
+    "cindex_forest": ("C-index 森林图", "C-index forest plot", "Cindex_forest"),
+    "hr_forest": ("风险比森林图", "Hazard ratio forest plot", "HR_forest"),
+    "feature_importance": ("特征重要性", "Feature importance", "Feature_importance"),
+    "prediction_scatter": ("预测值-观测值散点图", "Predicted vs observed", "Pred_obs_scatter"),
+    "residual_plot": ("残差图", "Residual plot", "Residuals"),
     # 组间比较（T-FEAT）
-    "love_plot": ("基线均衡性 Love 图", "Love_plot"),
-    "outcome_forest": ("结局效应森林图", "Outcome_forest"),
-    "outcome_distribution": ("结局分组分布图", "Outcome_distribution"),
-    "subgroup_forest": ("亚组分析森林图", "Subgroup_forest"),
+    "love_plot": ("基线均衡性 Love 图", "Love plot of baseline balance", "Love_plot"),
+    "outcome_forest": ("结局效应森林图", "Outcome effect forest plot", "Outcome_forest"),
+    "outcome_distribution": (
+        "结局分组分布图",
+        "Outcome distribution by group",
+        "Outcome_distribution",
+    ),
+    "subgroup_forest": ("亚组分析森林图", "Subgroup forest plot", "Subgroup_forest"),
+}
+
+# 内置模型的显示名（图例/森林图里的 model_key 或中文 name → 英文）。
+# 平台自己生成的文案不靠变量名翻译表，而是走这张权威表；用户自定义变量仍走 label_map。
+_MODEL_NAME_EN: dict[str, str] = {
+    "逻辑回归": "Logistic regression",
+    "逻辑斯蒂回归": "Logistic regression",
+    "随机森林": "Random forest",
+    "支持向量机": "Support vector machine",
+    "梯度提升": "Gradient boosting",
+    "极端梯度提升": "Extreme gradient boosting",
+    "LightGBM": "LightGBM",
+    "XGBoost": "XGBoost",
+    "CatBoost": "CatBoost",
+    "弹性网络": "Elastic net",
+    "Lasso": "Lasso",
+    "岭回归": "Ridge regression",
+    "Cox": "Cox",
+    "Cox比例风险": "Cox proportional hazards",
+    "随机生存森林": "Random survival forest",
+    "梯度提升生存": "Gradient boosting survival",
+    "Kaplan-Meier": "Kaplan-Meier",
+    "K-M": "Kaplan-Meier",
+    "深度生存": "DeepSurv",
+    "泊松回归": "Poisson regression",
+    "负二项回归": "Negative binomial",
+    "广义可加模型": "Generalized additive model",
+    "广义估计方程": "Generalized estimating equations",
+    "分布滞后非线性": "Distributed lag non-linear",
 }
 
 # 期刊图序的惯例顺序：组间比较图在前（研究主结论），预测模型诊断图在后
@@ -932,11 +1016,34 @@ _PREFERRED_ORDER = [
 ]
 
 
+@contextmanager
+def _journal_style(style: str) -> Iterator[None]:
+    """在 with 块内临时切换版面宽度与字号（模块级 SINGLE/DOUBLE_COL_IN 被各 figsize 直接读取）。
+
+    非线程安全：width 常量是模块全局，并发的两次 render_figures 若用不同 style 会互相干扰。
+    worker 以 --pool=solo / prefetch=1 串行执行报告任务，当前不会并发；若改为并发需改为参数传递。
+    """
+    global SINGLE_COL_IN, DOUBLE_COL_IN
+    preset = JOURNAL_STYLES.get(style)
+    if preset is None:
+        raise ValueError(f"未知期刊样式 {style!r}，可选：{', '.join(JOURNAL_STYLES)}")
+    scale = float(preset["font_pt"]) / _FONT_BASE_PT
+    rc_override = {k: float(_RC[k]) * scale for k in _FONT_SIZE_KEYS} if scale != 1.0 else {}
+    saved = (SINGLE_COL_IN, DOUBLE_COL_IN)
+    SINGLE_COL_IN, DOUBLE_COL_IN = float(preset["single_in"]), float(preset["double_in"])
+    try:
+        with plt.rc_context(rc_override):  # type: ignore[arg-type]
+            yield
+    finally:
+        SINGLE_COL_IN, DOUBLE_COL_IN = saved
+
+
 def render_figures(
     charts: list[dict[str, Any]],
     *,
     formats: tuple[str, ...] = ("png", "svg"),
     label_map: dict[str, str] | None = None,
+    style: str = DEFAULT_STYLE,
 ) -> list[PublicationFigure]:
     """把一批 ChartAsset 渲染为期刊级图集（按惯例排序，自动编号 Fig1…）。
 
@@ -944,9 +1051,10 @@ def render_figures(
     不影响同进程的报告 PNG 渲染（chart_png 使用 Noto Sans CJK 优先）。
 
     ``formats``：SUPPORTED_FORMATS 子集（png/svg/pdf/eps/tiff）；``label_map``：
-    中文标签 → 英文（投英文期刊用），只改显示不改数据。
+    中文标签 → 英文（投英文期刊用），只改显示不改数据。``style``：JOURNAL_STYLES 的键，
+    决定版面宽度与字号（不同期刊的栏宽不同：通用 90 mm、中华系列 75 mm、Oxford 85 mm）。
     """
-    with plt.rc_context(_RC):  # type: ignore[arg-type]  # matplotlib 的 Literal 键签名
+    with _journal_style(style), plt.rc_context(_RC):  # type: ignore[arg-type]
         return _render_figures_inner(charts, formats=formats, label_map=label_map)
 
 
@@ -957,7 +1065,10 @@ def _render_figures_inner(
     label_map: dict[str, str] | None = None,
 ) -> list[PublicationFigure]:
     if label_map:
-        charts = [_translate_chart(c, label_map) for c in charts]
+        # 英文模式：用户的 label_map 优先；模型显示名由平台权威表兜底（不依赖变量名翻译）
+        merged = {**_MODEL_NAME_EN, **label_map}
+        charts = [_translate_chart(c, merged) for c in charts]
+    lang = "en" if label_map else "zh"
     by_kind: dict[str, list[dict[str, Any]]] = {}
     for c in charts:
         by_kind.setdefault(c.get("kind", ""), []).append(c)
@@ -1023,17 +1134,24 @@ def _render_figures_inner(
                 continue  # 单图失败不阻断整包（docs/10 §5）
             for f, lg, width in rendered:
                 saved = _save(f, formats)
-                title_zh, file_stem = _KIND_TITLES.get(kind, (kind, kind))
+                zh_title, en_title, file_stem = _KIND_TITLES.get(kind, (kind, kind, kind))
+                # 标题按语言取平台权威表（图标题是平台生成的固定文案，不走变量名翻译）；
+                # 用户在 chart.title 里自定义了非默认标题时保留其翻译结果。
+                custom = str(chart.get("title") or "").strip()
+                if lang == "en":
+                    title_out = en_title if custom in ("", zh_title) else custom
+                else:
+                    title_out = custom or zh_title
                 figures.append(
                     PublicationFigure(
                         figure_id="",  # 稍后统一编号
                         kind=kind,
-                        title_zh=title_zh,
+                        title_zh=title_out,
                         legend_zh=lg,
                         png=saved.get("png", b""),
                         svg=saved.get("svg", b""),
                         width_in=width,
-                        extra={"file_stem": file_stem},
+                        extra={"file_stem": file_stem, "label_lang": lang},
                         pdf=saved.get("pdf"),
                         eps=saved.get("eps"),
                         tiff=saved.get("tiff"),
@@ -1050,10 +1168,17 @@ def build_legends_markdown(
     task_type: str,
     label_lang: str = "zh",
 ) -> str:
-    """生成 legends.md：按图序列出中英文图注，供论文 Methods/Legends 直接取用。"""
-    lines = [f"# Figure Legends ({task_type})", ""]
+    """生成 legends.md：按图序列出图注，供论文 Legends 直接取用。
+
+    每张图的语言以渲染时为准（``extra["label_lang"]``，英文映射模式下图内标题与
+    图注均已被翻译）；``label_lang`` 参数用于整体标题。此前把图注一律标为
+    "English legend" 而内容是中文，投英文期刊时复制即错。
+    """
+    lang_name = "English" if label_lang == "en" else "中文"
+    lines = [f"# Figure Legends ({task_type}, {lang_name})", ""]
     for f in figures:
         stem = f.extra.get("file_stem", f.kind)
+        fig_lang = "English" if f.extra.get("label_lang") == "en" else "中文"
         lines.append(f"## {f.figure_id}. {f.title_zh}")
         lines.append("")
         width_note = f"{f.width_in:.1f} in 宽，300 dpi"
@@ -1062,6 +1187,6 @@ def build_legends_markdown(
             if getattr(f, fmt, None):
                 files.append(f"`.{f.extension_for(fmt)}`")
         lines.append(f"- 文件：{' / '.join(files)}（{width_note}）")
-        lines.append(f"- English legend: {f.legend_zh}")
+        lines.append(f"- Legend ({fig_lang}): {f.legend_zh}")
         lines.append("")
     return "\n".join(lines)
