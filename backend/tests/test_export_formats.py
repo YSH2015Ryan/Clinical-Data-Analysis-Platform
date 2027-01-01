@@ -81,7 +81,9 @@ class TestMultiFormat:
         assert f.eps and f.eps.startswith(b"%!PS")
         assert f.tiff
         img = Image.open(io.BytesIO(f.tiff))
-        assert img.size[0] == 1050  # 3.5 in × 300 dpi
+        # 宽度 = 声明的 width_in × 300 dpi（generic 预设单栏 3.55 in → 1065 px，≥ Elsevier 1063）
+        assert img.size[0] == round(f.width_in * 300)
+        assert img.size[0] >= 1063
         dpi = img.info.get("dpi", (0, 0))
         assert abs(float(dpi[0]) - 300) < 1
 
