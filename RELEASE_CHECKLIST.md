@@ -36,11 +36,13 @@ lint-imports                          # Contracts: 2 kept, 0 broken
 uv pip compile pyproject.toml --universal --generate-hashes --extra dev --output-file /tmp/lock.txt
 diff <(grep -v '^\s*#' requirements.lock.txt | sed 's/\r$//') <(grep -v '^\s*#' /tmp/lock.txt | sed 's/\r$//')
 # 红了 = 某个传递依赖在 PyPI 发了新版（与你的改动无关，但 prod 镜像会装到不同版本，必须修）。
-# 修复：三个锁文件都要 --upgrade 重新生成（命令见各文件第 2 行），然后本地装新锁跑一遍 §2.2。
-uv pip compile pyproject.toml --universal --generate-hashes --extra dev --upgrade --output-file requirements.lock.txt
-uv pip compile pyproject.toml --universal --generate-hashes --upgrade --output-file requirements-prod.lock.txt
-uv pip compile pyproject.toml --universal --generate-hashes --extra dev --extra deepsurv --upgrade --output-file requirements-deepsurv.lock.txt
-git diff requirements*.lock.txt     # 应只有变化的那个包，多出一堆就是 pyproject 被动过
+# 修复：先找出是哪个包，只升它——不要用 --upgrade（会带出无关升级，且 CI 的镜像可能还没同步新版本，反而再红）。
+uv pip compile pyproject.toml --universal --generate-hashes --extra dev --output-file /tmp/lock.txt   # 先看 diff 里是哪个包
+uv pip compile pyproject.toml --universal --generate-hashes --extra dev --upgrade-package <包名> --output-file requirements.lock.txt
+uv pip compile pyproject.toml --universal --generate-hashes --upgrade-package <包名> --output-file requirements-prod.lock.txt
+uv pip compile pyproject.toml --universal --generate-hashes --extra dev --extra deepsurv --upgrade-package <包名> --output-file requirements-deepsurv.lock.txt
+git diff requirements*.lock.txt     # 应只有那一个包；然后本地 pip/uv 装新版跑一遍 §2.2
+# 2026-12-31 wcwidth、2027-01-01 attrs：两天两次，都是传递依赖发版。这是常态，不是事故。
 ```
 
 ### 2.2 后端测试（含 DB）
