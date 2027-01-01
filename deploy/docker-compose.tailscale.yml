@@ -1,6 +1,7 @@
 # Tailscale Funnel overlay for a single-host CDAP deployment.
 # The host only listens on loopback; Tailscale Funnel is the public edge.
-# Override TAILSCALE_HOSTNAME when this machine uses a different tailnet name.
+# TAILSCALE_HOSTNAME is required: set it in deploy/.env to your machine's
+# tailnet name (run `tailscale status` to find it, e.g. myhost.tail1234.ts.net).
 
 services:
   # Tailscale terminates HTTPS. Keep the Caddy public edge disabled in this mode.
@@ -18,14 +19,14 @@ services:
   api:
     environment:
       COOKIE_SECURE: "true"
-      S3_PUBLIC_ENDPOINT: "https://${TAILSCALE_HOSTNAME:-codex-pc.tail409d12.ts.net}:10000"
+      S3_PUBLIC_ENDPOINT: "https://${TAILSCALE_HOSTNAME:?set TAILSCALE_HOSTNAME to your tailnet hostname}:10000"
 
   worker:
     environment:
       COOKIE_SECURE: "true"
-      S3_PUBLIC_ENDPOINT: "https://${TAILSCALE_HOSTNAME:-codex-pc.tail409d12.ts.net}:10000"
+      S3_PUBLIC_ENDPOINT: "https://${TAILSCALE_HOSTNAME:?set TAILSCALE_HOSTNAME to your tailnet hostname}:10000"
 
   beat:
     environment:
       COOKIE_SECURE: "true"
-      S3_PUBLIC_ENDPOINT: "https://${TAILSCALE_HOSTNAME:-codex-pc.tail409d12.ts.net}:10000"
+      S3_PUBLIC_ENDPOINT: "https://${TAILSCALE_HOSTNAME:?set TAILSCALE_HOSTNAME to your tailnet hostname}:10000"

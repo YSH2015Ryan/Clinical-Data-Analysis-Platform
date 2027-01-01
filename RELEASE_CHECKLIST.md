@@ -98,6 +98,19 @@ Chromium headless，约 2.5 min；6 条用例见 `frontend/e2e/`）。CI 无后�
 | R2 | 推送后 CI 5/5 jobs 绿（lint/test/build/frontend/audit） | `gh run view <id>` |
 | R3 | CI 红了**先修再推**，不 Force、不跳过 | — |
 | R4 | 更新 `docs/` 相关章节（如新增端点/格式） | 文档与代码一致 |
+| R5 | **M4 交付物复核**：对照 `deploy/`、`pyproject.toml`、`config.py` 逐项核实 `deployment-guide` / `user-manual` / `security-review` / `perf-report` 四份文档的每个具体断言（密钥名、端口、容器数、token 有效期、越权矩阵、计时口径） | 文档里的每个数字和键名都能在代码/配置里找到；**不得沿用上次结论** |
+| R6 | 项目级 DoD（docs/00 §3）逐条给出证据或明确标注"无法验证" | 见 §3.1 |
+
+### 3.1 v1.0 出口标准（docs/00 §3 项目级 DoD）——2027-01-01 核实
+
+| # | DoD | 结论 | 证据 |
+|---|---|---|---|
+| 1 | 用 2 份真实测试数据走通全流程，产出合格报告 | **无法验证** | 两份真实数据（肿瘤 Excel、`D:\diseaseDB` 化验/诊断集）均不在仓库（合规）也不在当前机器。已用**真实布局**合成数据（`test_real_layout_smoke.py`、E2E 真实布局 Excel 用例）覆盖格式路径，但这不等于真实数据验证。**需由持有数据的成员执行一次并记录** |
+| 2 | 核心模块覆盖率 ≥ 80%，集成测试覆盖主链路 | **通过** | 后端 1504 测试，TOTAL 85%（`fail_under = 82`，CI 强制）；E2E 6 条主链路 |
+| 3 | 10 万行 × 50 列全链路 ≤ 10 分钟 | **通过（有保留）** | 2026-12-31 本机（Win/12 核）456.6s，门槛 600s；原 Linux/22 核 384s。**正式数字需在 Linux 容器重跑**（本机无 Docker，脚本依赖 `resource`）。压测脚本计时口径已修正 |
+| 4 | 新增模型插件不改核心代码即可注册 | **通过** | 插件经 `[project.entry-points."cdap.models"]` 注册；`test_model_registry.py::test_dummy_plugin_registered_via_entry_points` 真实扫描 entry_points 验证 dummy 插件零改动注册 |
+
+**结论：DoD 2/3/4 通过，DoD 1 待持有真实数据的成员执行。在此之前不应打 v1.0 标签。**
 
 ## 4. 回顾（每次发布后）
 
@@ -122,3 +135,7 @@ Chromium headless，约 2.5 min；6 条用例见 `frontend/e2e/`）。CI 无后�
 | 前端 `ReportItem` 缺 `error` 字段 | 后端加了字段前端类型没同步（契约漂移） | `tsc` 在组件测试构造 FAILED 记录时报错；FAILED 报告现在 Tooltip 显示原因 |
 | 组间比较边界给出误导数值（单组 p=1.0、有序分类 OR=1.00、零方差 r=0.00） | scipy 对退化输入返回"合理"数值，引擎未识别无信息情形 | `TestEdgeCases` 10 个用例；`<2 组`/`无变异`/`非二分类` 三类守卫返回 n/a 或明确报错 |
 | 推送后 CI lint 红，改动与依赖无关 | `wcwidth` 0.9.6→0.9.7 在 PyPI 发布，锁文件同步检查按设计拦截；本地重新生成到已有文件时 uv 复用旧 pin，看起来"没差异" | §2.1 写明用 `--upgrade` 重新生成三个锁文件并本地回归；锁文件头部记录各自的生成命令 |
+| 部署手册照做会在 prod 启动失败 | 手册写于 Caddy/域名改造前：漏 `SETTINGS_ENCRYPTION_KEY`（prod 必填）、`REDIS_PASSWORD`、`PUBLIC_DOMAIN`/`STORAGE_DOMAIN`，入口 8080→80/443，容器 7→8+2 | 手册按 `deploy/` 真实文件重写；R5 要求每个键名/端口/容器数对配置核实 |
+| 用户手册与产品矛盾 | 手册未随一键分析、组间比较、图包、期刊格式更新；仍写"默认全选模型""任务类型 3 种" | R4/R5：新增用户可见功能时同步 `user-manual.md`；按钮名以 `i18n/locales` 为准 |
+| 安全审查结论未覆盖新端点 | T-FEAT 新增的图包/组间比较端点不在越权矩阵；token 有效期文档 2h、代码 15min | R5 复审逐端点核对；补 `test_cross_owner_403` / `test_viewer_cannot_bypass_owner_check` |
+| 压测"校验 ≤30s"指标虚高 | eager 模式下 `validate_dataset` 末尾的 `auto_dataset_insight.delay()` 同步执行了整个数据体检 | 脚本 patch 掉异步派发，数据体检单独计时；docs/19 §6 注明口径 |

@@ -152,11 +152,26 @@ def main() -> int:
         db.add(version)
         db.commit()
 
-        t0 = time.perf_counter()
-        validate_dataset(str(dataset.id))
-        timings["validate"] = time.perf_counter() - t0
+        # 校验计时只计 validate_dataset 本身。task_always_eager 下它末尾的
+        # auto_dataset_insight.delay(...) 会同步执行整个数据体检（再解析一次文件 +
+        # EDA + 多项规则分析），把 5s 的校验膨胀成 25s+ 并触发 Ollama 连接超时，
+        # 使"校验 ≤ 30s"指标失真（2026-12-31 本机复核时发现）。数据体检单独计时。
+        from app.workers import insight_tasks as _insight
+
+        _real_delay = _insight.auto_dataset_insight.delay
+        _insight.auto_dataset_insight.delay = lambda *a, **k: None  # type: ignore[assignment]
+        try:
+            t0 = time.perf_counter()
+            validate_dataset(str(dataset.id))
+            timings["validate"] = time.perf_counter() - t0
+        finally:
+            _insight.auto_dataset_insight.delay = _real_delay  # type: ignore[assignment]
         db.refresh(dataset)
         assert dataset.status == "VALIDATED", f"校验未通过：{dataset.status}"
+
+        t0 = time.perf_counter()
+        _insight.auto_dataset_insight(str(dataset.id))
+        timings["insight"] = time.perf_counter() - t0
 
         config = {
             "target": {"label_col": "label"},
@@ -241,6 +256,12 @@ def main() -> int:
             ("PDF 报告生成", f"{timings['report_pdf']:.1f}s", "≤60s", checks["PDF ≤ 60s"]),
             ("Worker RSS", f"{rss_mb:.0f}MB", "<2048MB", checks["RSS < 2GB"]),
             (f"上传落盘（{size_mb:.0f}MB）", f"{timings['storage_put']:.2f}s", "异步不阻塞", True),
+            (
+                "数据体检（校验后异步任务，不计门槛）",
+                f"{timings['insight']:.1f}s",
+                "参考值",
+                True,
+            ),
         ]
         lines = [
             "# 性能压测报告（T8.3；docs/19 §6）",

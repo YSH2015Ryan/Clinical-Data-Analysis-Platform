@@ -233,6 +233,51 @@ class TestFiguresZip:
         )
         assert resp.status_code == 404
 
+    async def test_cross_owner_403(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        researcher: User,
+        version: DatasetVersion,
+    ) -> None:
+        """M4 安全审查补项：另一个 researcher 下载不属于自己的 run 的图包 → 403。
+
+        端点依赖 get_current_user（非 require_role），属主校验在 service 层经
+        get_comparison(db, user, run_id) 完成；此前只有"随机 UUID → 404"的用例，
+        没有覆盖"存在但不属于你"。
+        """
+        run_id = await self._completed_run(client, researcher, version, models=["logreg"])
+        other = User(
+            email="fig-other@example.com",
+            password_hash=hash_password("o-pass"),
+            role="researcher",
+            display_name="O",
+        )
+        db_session.add(other)
+        await db_session.commit()
+        resp = await client.get(f"{API}/analysis-runs/{run_id}/figures.zip", headers=_auth(other))
+        assert resp.status_code == 403
+
+    async def test_viewer_cannot_bypass_owner_check(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        researcher: User,
+        version: DatasetVersion,
+    ) -> None:
+        """viewer 角色对他人 run 的图包同样 403（端点只要求登录，属主校验是唯一防线）。"""
+        run_id = await self._completed_run(client, researcher, version, models=["logreg"])
+        v = User(
+            email="fig-viewer@example.com",
+            password_hash=hash_password("v-pass"),
+            role="viewer",
+            display_name="V",
+        )
+        db_session.add(v)
+        await db_session.commit()
+        resp = await client.get(f"{API}/analysis-runs/{run_id}/figures.zip", headers=_auth(v))
+        assert resp.status_code == 403
+
 
 @pytest.mark.usefixtures("worker_sync_db")
 class TestReportGuards:
