@@ -39,6 +39,24 @@ class TestInferDtype:
         s = pd.Series(["1.2", "3.4", "未知", "5.6", "7.8", "9.0", "2.2", "4.4", "6.6", "8.8"])
         assert infer_dtype(s) == "continuous"
 
+    def test_text_stored_integer_codes_are_categorical(self) -> None:
+        """真实数据 2027-01-02：Excel 里以文本存的等级编码 '1'..'7' 与年份 '2013'。
+        此前被判 continuous → IQR 误报 78388 个"异常值" → 自动截尾成 4.5/7.5。"""
+        grade = pd.Series(["4"] * 50 + ["1", "2", "3", "5", "6", "7"], dtype=object)
+        assert infer_dtype(grade) == "categorical"
+        year = pd.Series(["2013"] * 30 + ["2014", "2015", "2016", "2017", "2018"], dtype=object)
+        assert infer_dtype(year) == "categorical"
+
+    def test_text_stored_continuous_values_stay_continuous(self) -> None:
+        # 文本型但取值多或含小数 → 仍是连续（UA 200 个值、温度含小数）
+        assert (
+            infer_dtype(pd.Series([str(300 + i) for i in range(200)], dtype=object)) == "continuous"
+        )
+        assert (
+            infer_dtype(pd.Series([str(10 + i * 0.1) for i in range(100)], dtype=object))
+            == "continuous"
+        )
+
     def test_all_unique_strings_are_id(self) -> None:
         s = pd.Series([f"PAT{i:04d}" for i in range(20)])
         assert infer_dtype(s) == "id"

@@ -125,6 +125,30 @@ def parse_excel(data: bytes) -> ParseResult:
     header = [header[i] for i in keep]
     df.columns = [str(c).replace("\n", "").strip() for c in header]
     df = df.reset_index(drop=True)
+    # header=None 读入时表头行是字符串、数据行是数字，pandas 对混合列统一给 object；
+    # 切掉表头后若不重新推断，所有数值列都停留在 object —— infer_dtype 的
+    # is_numeric_dtype 分支永远走不到，整数分类列（如 7 级温度编码）会被判为连续
+    # 变量，进而被 IQR 异常值规则误报并被自动截尾成小数（真实数据 2027-01-02 抓到）。
+    # 只在一列能"全部"解析为数值时才转换，含非数值内容的列（"12" 与 "未知"混排）
+    # 保留 object 以免 coerce 改数据。
+    for col in df.columns:
+        s = df[col]
+        if s.dtype != object or s.map(lambda v: isinstance(v, str)).any():
+            continue
+        # object 但元素全是数字（int/float，可能夹 NaN）：用 pd.to_numeric 安全恢复 dtype
+        numeric = pd.to_numeric(s, errors="coerce")
+        if numeric.notna().sum() == s.notna().sum():
+            df[col] = numeric
+            continue
+        # 元素全是日期（Excel 日期列读入后是 datetime.datetime 的 object 列）：恢复 datetime64
+        import datetime as _dt
+
+        non_null = s.dropna()
+        if (
+            len(non_null)
+            and non_null.map(lambda v: isinstance(v, (pd.Timestamp, _dt.datetime))).all()
+        ):
+            df[col] = pd.to_datetime(s, errors="raise")
     # 列名仅去除换行（Excel 表头常用 Alt+Enter 换行排版），其余保持原样
     raw_columns = [str(c) for c in header]
     return ParseResult(df=df, encoding=None, delimiter=None, raw_columns=raw_columns)

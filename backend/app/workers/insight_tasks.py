@@ -50,7 +50,19 @@ _FIXABLE: dict[tuple[str, str], str] = {
 }
 
 
-def _safe_auto_fixes(issues: list[dict[str, Any]]) -> list[quickfix.QuickFixAction]:
+_WINSORIZE_TYPES = frozenset({"winsorize_outliers"})
+
+
+def _safe_auto_fixes(
+    issues: list[dict[str, Any]], column_types: dict[str, str] | None = None
+) -> list[quickfix.QuickFixAction]:
+    """从校验问题挑出可自动修复的项。
+
+    "安全"的前提是只碰连续数值列：winsorize 对分类编码列（整数 1-7 的等级）会把
+    类别截成 4.5/7.5 这类不存在的小数、破坏类别信息（真实数据 2027-01-02 抓到：
+    Highest_category 78388 行被改）。因此截尾类动作要求该列在 column_profile 中
+    被判定为 continuous；拿不到类型信息时不执行截尾（宁可漏修不可错修）。
+    """
     actions: list[quickfix.QuickFixAction] = []
     seen: set[tuple[str, str]] = set()
     for issue in issues:
@@ -62,6 +74,10 @@ def _safe_auto_fixes(issues: list[dict[str, Any]]) -> list[quickfix.QuickFixActi
         column = issue.get("column")
         if action_type is None or not column or (action_type, column) in seen:
             continue
+        if action_type in _WINSORIZE_TYPES:
+            inferred = (column_types or {}).get(column)
+            if inferred != "continuous":
+                continue
         seen.add((action_type, column))
         params = {"strategy": "auto"} if action_type == "impute_missing" else {}
         actions.append(quickfix.QuickFixAction(type=action_type, column=column, params=params))
@@ -220,7 +236,10 @@ def auto_dataset_insight(dataset_id: str) -> None:
         auto_fix_log: list[dict[str, Any]] = []
         report = validation.validate(df, raw_columns=[str(c) for c in df.columns])
         for _ in range(_MAX_FIX_ROUNDS):
-            actions = _safe_auto_fixes([i.to_dict() for i in report.issues])
+            col_types = {
+                str(p["name"]): str(p.get("inferred_type") or "") for p in report.column_profiles
+            }
+            actions = _safe_auto_fixes([i.to_dict() for i in report.issues], col_types)
             if not actions:
                 break
             df, log = quickfix.apply_actions(df, actions)

@@ -39,6 +39,7 @@ def get_optimized_suggestion(rule_id: str, context: dict[str, Any] | None = None
         "RV802": _rv802_susceptibility,
         "RV803": _rv803_mixed_units,
         "RV804": _rv804_extreme_values,
+        "RV805": _rv805_unit_mismatch,
     }
 
     func = suggestions.get(rule_id)
@@ -458,4 +459,22 @@ def _rv804_extreme_values(ctx: dict[str, Any]) -> str:
 2. 查看最大/最小值，判断是否合理
 3. 如果是错误，在 Excel 中修正
 4. 或使用「异常值截尾」功能
+"""
+
+
+def _rv805_unit_mismatch(ctx: dict[str, Any]) -> str:
+    column = ctx.get("column", "")
+    other = ctx.get("other", "")
+    diff = ctx.get("diff", 0)
+
+    return f"""⚠️ 列「{column}」与「{other}」同指一个物理量，但温标不同（相差约 {diff}）
+
+可能原因：
+- 「{column}」用的是开尔文（K），「{other}」用的是摄氏度（℃）
+- 两列由不同来源合并时未统一单位
+
+解决方法：
+1. 保留摄氏度列，删除或转换开尔文列：℃ = K − 273.15
+2. 在 Excel 中用公式转换后重新上传
+3. 建模前务必只保留一种温标，否则回归系数会相差 273 倍
 """

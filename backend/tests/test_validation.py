@@ -322,6 +322,47 @@ class TestRV804ExtremeValue:
         assert _rules(validate(_clean_df()), "RV804") == []
 
 
+class TestRV805UnitMismatch:
+    """RV805（真实数据 2027-01-02）：Highest 为开尔文与 Highest(℃) 并存，中位数差 ≈273.15。"""
+
+    def test_kelvin_vs_celsius_flagged(self) -> None:
+        # 复刻真实数据：Highest(℃) 带单位标注是摄氏度，Highest 无标注却是开尔文。
+        # 规则不得假设哪边带标注——由差值方向判定，报的是开尔文那一列。
+        df = _clean_df(101)
+        c = [x * 0.3 - 5 for x in range(100)] + [0.0]
+        df["Highest(℃)"] = c
+        df["Highest"] = [v + 273.15 for v in c]  # 开尔文
+        hits = _rules(validate(df), "RV805")
+        assert len(hits) == 1
+        assert hits[0].severity == "warning"
+        assert hits[0].column == "Highest"
+        assert "开尔文" in hits[0].message
+        assert "273" in hits[0].guidance
+
+    def test_fahrenheit_relationship_not_flagged(self) -> None:
+        # 华氏 vs 摄氏差 32 且斜率不同——不在 273.15 规则内（避免误报，留给 RV804/人工）
+        df = _clean_df(101)
+        c = [x * 0.3 - 5 for x in range(100)] + [0.0]
+        df["Temp(℃)"] = c
+        df["Temp"] = [v * 9 / 5 + 32 for v in c]
+        assert _rules(validate(df), "RV805") == []
+
+    def test_derived_column_not_flagged(self) -> None:
+        # 同名但普通派生（如 log）——中位数差不是 273.15，不报
+        df = _clean_df(101)
+        v = [x + 1 for x in range(100)] + [1]
+        df["Value"] = v
+        df["Value(log)"] = [x * 0 + 1.0 for x in v]  # 中位数 1.0 vs 50.5
+        assert _rules(validate(df), "RV805") == []
+
+    def test_no_unit_tag_not_flagged(self) -> None:
+        # 列名不带括号单位标注 → 规则不触发（避免对任意同名列误报）
+        df = _clean_df(101)
+        df["A"] = [x * 0.5 for x in range(100)] + [0.0]
+        df["B"] = [x * 0.5 + 273.15 for x in range(100)] + [273.15]
+        assert _rules(validate(df), "RV805") == []
+
+
 class TestReportContract:
     """报告 JSON 符合 docs/14 QualityReport 契约。"""
 

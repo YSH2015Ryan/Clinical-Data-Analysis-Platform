@@ -369,6 +369,10 @@ def _guidance_for(
             if len(s_num):
                 extreme = float(max(abs(s_num.min()), abs(s_num.max())))
         ctx = {"column": col, "extreme": extreme}
+    elif rid == "RV805":
+        # 同名无单位标注的列：按列名规则反查（guidance 重建时无 profiles）
+        base = re.sub(r"\s*[\(（].*$", "", col or "").strip() or col
+        ctx = {"column": col, "other": base, "diff": 273.15}
     else:
         ctx = {}
     return get_optimized_suggestion(rid, ctx)
@@ -560,6 +564,55 @@ def validate(
                         ),
                     )
                 )
+
+    # RV805 同名列单位不一致（宽表）：列名仅差单位标注（如 Highest 与 Highest(℃)），
+    # 但中位数相差一个常数——典型是开尔文/摄氏度（273.15）或华氏/摄氏度混用。
+    # 真实数据 2027-01-02：Highest 为开尔文（259–316）与 Highest(℃) 并存，平台此前无提示，
+    # 建模时系数会错 273 倍。只在列名显式带括号单位标注时触发，避免普通派生列误报。
+    _UNIT_TAG_RE = re.compile(r"^(?P<base>.+?)\s*[\(（]\s*(?P<unit>[^)）]{1,8})\s*[\)）]$")
+    _strip_tag: dict[str, tuple[str, dict[str, Any]]] = {}
+    for p in profiles:
+        m = _UNIT_TAG_RE.match(str(p["name"]))
+        if m and p.get("inferred_type") == "continuous" and p.get("min") is not None:
+            _strip_tag[str(p["name"])] = (m.group("base").strip(), p)
+    if _strip_tag:
+        by_base: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        for tagged, (base, p) in _strip_tag.items():
+            by_base.setdefault(base, []).append((tagged, p))
+        plain = {
+            str(p["name"]): p
+            for p in profiles
+            if p.get("inferred_type") == "continuous" and p.get("min") is not None
+        }
+        for base, tagged_list in by_base.items():
+            other = plain.get(base)
+            if other is None or base in _strip_tag:
+                continue
+            for tagged, p in tagged_list:
+                # 开尔文 = 摄氏度 + 273.15：min 与 max 都应差同一常数（1% 容差）。
+                # 不预设哪边是开尔文——真实数据里 Highest 是开尔文、Highest(℃) 是摄氏度，
+                # 由差值符号决定方向。
+                d_min = float(p["min"]) - float(other["min"])
+                d_max = float(p["max"]) - float(other["max"])
+                if abs(abs(d_min) - 273.15) <= 2.7315 and abs(d_max - d_min) <= 2.7315:
+                    kelvin = tagged if d_min > 0 else base
+                    celsius = base if d_min > 0 else tagged
+                    issues.append(
+                        Issue(
+                            "RV805",
+                            "warning",
+                            f"列 {kelvin} 与 {celsius} 同名但数值整体相差约 {abs(d_min):.1f}，"
+                            f"疑似温标混用（{kelvin} 可能是开尔文，{celsius} 是摄氏度）",
+                            column=kelvin,
+                            detail="两列同指一个物理量却使用了不同温标，建模前请统一单位，"
+                            "否则回归系数会相差 273 倍。",
+                            suggestion=get_optimized_suggestion(
+                                "RV805",
+                                {"column": kelvin, "other": celsius, "diff": round(abs(d_min), 1)},
+                            ),
+                        )
+                    )
+                    break  # 每个 base 只报一次
 
     # RV101 任务必需字段缺失（降级为 warning，不再阻塞）
     # 用户可以在分析向导中手动选择目标列，或进入探索性分析模式

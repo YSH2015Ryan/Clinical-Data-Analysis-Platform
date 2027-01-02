@@ -319,3 +319,70 @@ class TestInsightApi:
         # T6.14:API 透出 supplement_plan 结构(docs/14 §5 变更记录 2026-09-09)
         assert body["payload"]["supplement_plan"]["items"] == []
         assert body["payload"]["supplement_plan"]["overall"]
+
+
+class TestAutoFixSparesCategoricalColumns:
+    """真实数据（Shanghai 0504，2027-01-02）抓到的两个缺陷：
+
+    1. parse_excel 以 header=None 读入后所有数值列停留在 object，infer_dtype 走字符串
+       路径判定为 continuous，整数等级编码（7 级温度分类）被当连续变量；
+    2. _safe_auto_fixes 对任何 RV501 warning 一律 winsorize，把等级编码截成 4.5/7.5
+       这类不存在的小数（78388 行类别信息被破坏）并持久化为新版本。
+    """
+
+    _ORDINAL_CSV = (
+        "id,temp_category,ua\n"
+        + "\n".join(f"{i},{(i % 7) + 1},{300 + (i * 13) % 300}" for i in range(200))
+        + "\n"
+    ).encode("utf-8")
+
+    def test_parser_restores_integer_dtype_for_excel(self) -> None:
+        import pandas as pd
+        from app.engines.columns import infer_dtype
+        from app.engines.parser import parse_excel
+
+        df = pd.DataFrame(
+            {"grade": [1, 2, 3, 4, 5, 6, 7] * 20, "mixed": (["12", "未知", "30"] * 47)[:140]}
+        )
+        buf = io.BytesIO()
+        df.to_excel(buf, index=False)
+        out = parse_excel(buf.getvalue()).df
+        assert str(out["grade"].dtype) == "int64"
+        assert infer_dtype(out["grade"]) == "categorical"
+        # 字符串与数字混排的列不得被 coerce
+        assert out["mixed"].dtype == object
+        assert "未知" in out["mixed"].tolist()
+
+    def test_winsorize_requires_continuous_type(self) -> None:
+        issues = [
+            {"rule_id": "RV501", "severity": "warning", "column": "temp_category"},
+            {"rule_id": "RV501", "severity": "warning", "column": "ua"},
+        ]
+        types = {"temp_category": "categorical", "ua": "continuous"}
+        actions = insight_tasks._safe_auto_fixes(issues, types)
+        cols = [a.column for a in actions]
+        assert "ua" in cols
+        assert "temp_category" not in cols
+        # 拿不到类型信息时：宁可漏修（不执行截尾）
+        assert insight_tasks._safe_auto_fixes(issues, None) == []
+
+    def test_auto_insight_does_not_winsorize_ordinal_column(self, sync_db: Any) -> None:
+        ds = _make_dataset(sync_db, self._ORDINAL_CSV, name="ordinal.csv")
+        insight_tasks.auto_dataset_insight(str(ds.id))
+        ins = _insight(sync_db, ds.id)
+        assert ins is not None
+        fixed_cols = {e["column"] for e in ins.payload["auto_fix_log"]}
+        assert "temp_category" not in fixed_cols, ins.payload["auto_fix_log"]
+        # 原始版本的等级编码列保持整数
+        from app.services.storage import key_from_uri
+
+        v1 = sync_db.execute(
+            select(DatasetVersion).where(
+                DatasetVersion.dataset_id == ds.id, DatasetVersion.version_no == 1
+            )
+        ).scalar_one()
+        raw = storage_from_settings().get(key_from_uri(v1.storage_uri))
+        import pandas as pd
+
+        df1 = pd.read_csv(io.BytesIO(raw))
+        assert df1["temp_category"].dtype.kind == "i"

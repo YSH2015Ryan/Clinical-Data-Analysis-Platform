@@ -41,8 +41,19 @@ def infer_dtype(s: pd.Series) -> str:
         return "continuous"
     # 字符串/object 列
     strs = non_null.astype(str)
-    numeric_ratio = pd.to_numeric(strs, errors="coerce").notna().mean()
+    numeric = pd.to_numeric(strs, errors="coerce")
+    numeric_ratio = numeric.notna().mean()
     if numeric_ratio >= _NUMERIC_PARSE_RATIO:
+        # Excel 里以文本存储的数字（如 '4'、'2013'）：能解析为数值，但整数且取值很少的
+        # 应判为分类（等级编码/年份），否则会被 IQR 异常值规则误报并被自动截尾成小数
+        # （真实数据 2027-01-02：Highest_category 文本型 7 级编码被判 continuous，78388 行被改）。
+        parsed = numeric.dropna()
+        if (
+            len(parsed)
+            and (parsed % 1 == 0).all()
+            and parsed.nunique() <= _MAX_INT_CATEGORICAL_UNIQUE
+        ):
+            return "categorical"
         return "continuous"
     if _looks_like_datetime(strs):
         return "datetime"
