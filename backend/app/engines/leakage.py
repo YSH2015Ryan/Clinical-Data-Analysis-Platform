@@ -241,6 +241,31 @@ def inspect_leakage(
             )
         )
 
+    # 单变量主导：任一数值预测变量单独对目标的 CV AUC ≥ 阈值 → 几乎必然是结局的定义
+    # 变量、结局后测量或数据复制，而不是合法预测因子。这是不依赖列名的判据——
+    # 真实数据 2027-01-02：用 UA 预测 hyperuricemia（UA 本身按阈值定义了该结局）得
+    # AUC 0.99，TARGET_PROXY（相关 0.999999）与 NAME_SIMILARITY 都不触发，平台把
+    # 循环论证当成了"主指标最高"的推荐结果。
+    dominant = _single_feature_dominance(df, target_col)
+    if dominant:
+        worst_col, worst_auc, hits = dominant
+        findings.append(
+            LeakageFinding(
+                "SINGLE_FEATURE_DOMINANCE",
+                "blocker",
+                f"变量「{worst_col}」单独即可预测目标（单变量 AUC={worst_auc:.3f}）："
+                f"它很可能是结局的定义变量或结局后测量，不是合法预测因子",
+                tuple(c for c, _ in hits),
+                {
+                    "target_col": target_col,
+                    "single_feature_auc": {c: round(a, 4) for c, a in hits},
+                    "threshold": _SINGLE_FEATURE_AUC_BLOCKER,
+                },
+                "检查该变量是否由结局按阈值定义（如 UA→高尿酸血症）、是否在结局之后测量，"
+                "或是否是结局的直接记录；若是，从预测变量中移除后重跑。当前性能数字不可用于结论。",
+            )
+        )
+
     if group_col and group_col in df.columns:
         duplicate_groups = int(df[group_col].duplicated(keep=False).sum())
         if duplicate_groups:
@@ -403,6 +428,65 @@ _DOWNSTREAM_FEATURE_TOKENS = (
 # 下游变量可分数阈值：AUC 越高越说明"结局"被其下游变量决定（因果倒置）
 _DOWNSTREAM_AUC_BLOCKER = 0.90
 _DOWNSTREAM_AUC_CRITICAL = 0.80
+
+
+# 单变量 AUC ≥ 此值即视为结局定义/结局后变量（blocker）。0.95 低于 1.0 以容忍少量
+# 缺失/四舍五入造成的噪声，但高于任何合法预测因子在临床数据中能达到的水平
+# （年龄、性别等强预测因子单变量 AUC 通常 0.65–0.80）。
+_SINGLE_FEATURE_AUC_BLOCKER = 0.95
+_SINGLE_FEATURE_AUC_CAP = 200_000  # 计算采样上限，大样本下 AUC 已稳定
+
+
+def _single_feature_dominance(
+    df: pd.DataFrame, target_col: str
+) -> tuple[str, float, list[tuple[str, float]]] | None:
+    """对每个数值列单独算其对目标的 ROC AUC（无需 CV：单变量 AUC 是变量的内禀属性）。
+
+    返回 (最强列, 其 AUC, 全部超阈值列表) 或 None。大样本按确定性采样封顶以控制耗时。
+    """
+    import numpy as np
+    from sklearn.metrics import roc_auc_score
+
+    y = pd.Categorical(df[target_col]).codes
+    if len(set(y)) != 2:
+        return None
+    rng = np.random.default_rng(42)
+    n = len(df)
+    idx = (
+        rng.choice(n, size=_SINGLE_FEATURE_AUC_CAP, replace=False)
+        if n > _SINGLE_FEATURE_AUC_CAP
+        else None
+    )
+    y_s = y if idx is None else y[idx]
+    hits: list[tuple[str, float]] = []
+    for col in df.columns:
+        if col == target_col:
+            continue
+        s = df[col]
+        if not pd.api.types.is_numeric_dtype(s):
+            continue
+        x = pd.to_numeric(s, errors="coerce").to_numpy(dtype=float)
+        if idx is not None:
+            x = x[idx]
+        mask = np.isfinite(x)
+        if mask.sum() < 50 or len(set(y_s[mask])) != 2:
+            continue
+        # 支持度下限：one-hot 后的稀有类别若恰好在阳性中出现、在阴性中不出现，
+        # 小样本下 AUC 会虚高；要求该列正负两向都至少有 50 个样本
+        if min(int((x[mask] > x[mask].mean()).sum()), int((x[mask] <= x[mask].mean()).sum())) < 50:
+            continue
+        try:
+            auc = float(roc_auc_score(y_s[mask], x[mask]))
+        except ValueError:
+            # 常数列或单类别子集：sklearn 拒绝计算，该列无信息，跳过即可
+            continue
+        auc = max(auc, 1 - auc)  # 方向无关：负相关同样是"能预测"
+        if auc >= _SINGLE_FEATURE_AUC_BLOCKER:
+            hits.append((str(col), auc))
+    if not hits:
+        return None
+    hits.sort(key=lambda t: -t[1])
+    return hits[0][0], hits[0][1], hits
 
 
 def _downstream_features(df: pd.DataFrame, target_col: str) -> list[str]:

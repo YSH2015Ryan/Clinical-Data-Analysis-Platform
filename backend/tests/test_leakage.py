@@ -28,6 +28,54 @@ def test_detects_target_proxy_duplicate_and_future_columns() -> None:
     assert "FUTURE_FEATURE" in codes
 
 
+class TestSingleFeatureDominance:
+    """真实数据 2027-01-02：用 UA 预测 hyperuricemia（UA 按阈值定义了该结局）得 AUC 0.99，
+    TARGET_PROXY（相关 ≥0.999999）与 NAME_SIMILARITY 均不触发，平台把循环论证当成推荐结果。
+    新判据不依赖列名：任一数值变量单独的 ROC AUC ≥ 0.95 即 blocker。"""
+
+    def _frame(self, n: int = 3000) -> pd.DataFrame:
+        import numpy as np
+
+        rng = np.random.default_rng(42)
+        ua = rng.normal(350, 80, n).round().astype(int)
+        return pd.DataFrame(
+            {
+                "UA": ua,
+                "hyperuricemia": (ua > 420).astype(int),  # 阈值定义
+                "age": rng.normal(55, 15, n).round(),  # 合法预测因子
+                "sex": rng.integers(0, 2, n),
+            }
+        )
+
+    def test_threshold_defined_variable_is_blocker(self) -> None:
+        result = inspect_leakage(self._frame(), target_col="hyperuricemia")
+        hits = [f for f in result.findings if f.code == "SINGLE_FEATURE_DOMINANCE"]
+        assert hits and hits[0].severity == "blocker"
+        assert "UA" in hits[0].columns
+        assert hits[0].evidence["single_feature_auc"]["UA"] >= 0.95
+        assert "阈值定义" in hits[0].recommended_action
+
+    def test_legitimate_predictors_do_not_trigger(self) -> None:
+        df = self._frame().drop(columns=["UA"])
+        result = inspect_leakage(df, target_col="hyperuricemia")
+        assert "SINGLE_FEATURE_DOMINANCE" not in {f.code for f in result.findings}
+
+    def test_negative_direction_still_detected(self) -> None:
+        df = self._frame()
+        df["neg_UA"] = -df["UA"]
+        result = inspect_leakage(df.drop(columns=["UA"]), target_col="hyperuricemia")
+        assert "SINGLE_FEATURE_DOMINANCE" in {f.code for f in result.findings}
+
+    def test_continuous_target_is_ignored(self) -> None:
+        # 非二分类目标：ROC AUC 不适用，规则不触发
+        import numpy as np
+
+        rng = np.random.default_rng(0)
+        df = pd.DataFrame({"x": rng.normal(size=500), "y": rng.normal(size=500)})
+        result = inspect_leakage(df, target_col="y")
+        assert "SINGLE_FEATURE_DOMINANCE" not in {f.code for f in result.findings}
+
+
 def test_prediction_time_is_required_when_temporal_data_is_declared() -> None:
     df = pd.DataFrame({"label": [0, 1], "value": [1.0, 2.0]})
     result = inspect_leakage(df, target_col="label", temporal=True)
