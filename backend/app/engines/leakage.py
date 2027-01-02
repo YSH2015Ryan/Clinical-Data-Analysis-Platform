@@ -183,6 +183,7 @@ def inspect_leakage(
     feature_time_columns: dict[str, Any] | None = None,
     temporal: bool = False,
     cv_strategy: str = "kfold",
+    excluded_columns: set[str] | None = None,
 ) -> LeakageInspection:
     """Inspect target proxies, repeated groups and prediction-time violations.
 
@@ -190,6 +191,10 @@ def inspect_leakage(
     comparable values. The engine does not guess clinical dates from free text.
     ``cv_strategy`` 决定重复患者发现的严重度：group-aware 策略（group_kfold /
     stratified_group_kfold）下降为 warning，随机策略下为 critical。
+    ``excluded_columns``：用户在预处理里明确 drop 的列。只有 SINGLE_FEATURE_DOMINANCE
+    尊重它——该规则的推荐动作是"移除后重跑"，若检查仍看被 drop 的列，用户照做后
+    门禁依然拦截，形成死循环。其他规则（TARGET_PROXY / DATE_DERIVED_TARGET 等）
+    仍看原始数据，它们检测的是"数据里存在什么"而非"用什么建模"。
     """
     findings: list[LeakageFinding] = []
     group_aware_cv = cv_strategy in {"group_kfold", "stratified_group_kfold", "group_shuffle_split"}
@@ -246,7 +251,10 @@ def inspect_leakage(
     # 真实数据 2027-01-02：用 UA 预测 hyperuricemia（UA 本身按阈值定义了该结局）得
     # AUC 0.99，TARGET_PROXY（相关 0.999999）与 NAME_SIMILARITY 都不触发，平台把
     # 循环论证当成了"主指标最高"的推荐结果。
-    dominant = _single_feature_dominance(df, target_col)
+    dominant = _single_feature_dominance(
+        df.drop(columns=[c for c in (excluded_columns or set()) if c in df.columns]),
+        target_col,
+    )
     if dominant:
         worst_col, worst_auc, hits = dominant
         findings.append(

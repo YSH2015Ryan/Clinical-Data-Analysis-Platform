@@ -75,6 +75,19 @@ class TestSingleFeatureDominance:
         result = inspect_leakage(df, target_col="y")
         assert "SINGLE_FEATURE_DOMINANCE" not in {f.code for f in result.findings}
 
+    def test_excluded_columns_are_respected(self) -> None:
+        """用户按建议 drop 了 UA 后重跑：门禁不得再拿 UA 拦截（否则死循环）。
+        其他规则（TARGET_PROXY）仍看原始数据，不受影响。"""
+        df = self._frame()
+        df["label_copy"] = df["hyperuricemia"]  # 另一个真实泄漏，应仍被 TARGET_PROXY 捕获
+        result = inspect_leakage(df, target_col="hyperuricemia", excluded_columns={"UA"})
+        codes = {f.code for f in result.findings}
+        dom = [f for f in result.findings if f.code == "SINGLE_FEATURE_DOMINANCE"]
+        assert all("UA" not in f.columns for f in dom)  # UA 不再被点名
+        # label_copy 是另一个真实的阈值/复制泄漏，应仍被点名（证明排除只作用于被 drop 的列）
+        assert dom and "label_copy" in dom[0].columns
+        assert "TARGET_PROXY" in codes  # 原始数据级别的检查不受 drop 影响
+
 
 def test_prediction_time_is_required_when_temporal_data_is_declared() -> None:
     df = pd.DataFrame({"label": [0, 1], "value": [1.0, 2.0]})

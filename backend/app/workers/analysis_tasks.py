@@ -348,6 +348,12 @@ def preprocess_run(run_id: str) -> None:
             ]
             # 目标列必须先解析，采样策略才能按真实结局分层。
             target, target_cols = _target_frame(df, cfg.target, run.task_type)
+            # 用户明确 drop 的列不参与"单变量主导"判定（否则按建议移除后重跑仍被拦）
+            dropped_cols: set[str] = set()
+            for step in cfg.steps:
+                if step.type == "drop_columns":
+                    cols = getattr(step.params, "columns", None) or []
+                    dropped_cols.update(str(c) for c in cols)
             inspection = inspect_leakage(
                 df,
                 target_col=cfg.target.label_col or cfg.target.event_col or "",
@@ -357,6 +363,7 @@ def preprocess_run(run_id: str) -> None:
                 temporal=run.task_type in {"survival", "time_series"}
                 or cfg.validation.strategy == "time_series_split",
                 cv_strategy=cfg.validation.strategy,
+                excluded_columns=dropped_cols,
             )
             # T-FIX：研究设计方向性检查——把分组/干预列当结局、用术后变量反推，
             # 不会被 TARGET_PROXY 捕获，但同样是致命的方法学错误（因果倒置）。
