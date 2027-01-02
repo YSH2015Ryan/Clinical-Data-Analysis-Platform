@@ -42,7 +42,8 @@ uv pip compile pyproject.toml --universal --generate-hashes --extra dev --upgrad
 uv pip compile pyproject.toml --universal --generate-hashes --upgrade-package <包名> --output-file requirements-prod.lock.txt
 uv pip compile pyproject.toml --universal --generate-hashes --extra dev --extra deepsurv --upgrade-package <包名> --output-file requirements-deepsurv.lock.txt
 git diff requirements*.lock.txt     # 应只有那一个包；然后本地 pip/uv 装新版跑一遍 §2.2
-# 2026-12-31 wcwidth、2027-01-01 attrs：两天两次，都是传递依赖发版。这是常态，不是事故。
+# 2026-12-31 wcwidth、01-01 attrs/pycparser、01-02 pillow/pydantic-settings：四天四次，都是传递依赖发版。
+# 这是常态不是事故——每次推送前先跑一遍上面的 CI 式 diff，红了先修再推，省一轮 CI。
 ```
 
 ### 2.2 后端测试（含 DB）
@@ -107,12 +108,14 @@ Chromium headless，约 2.5 min；6 条用例见 `frontend/e2e/`）。CI 无后�
 
 | # | DoD | 结论 | 证据 |
 |---|---|---|---|
-| 1 | 用 2 份真实测试数据走通全流程，产出合格报告 | **无法验证** | 两份真实数据（肿瘤 Excel、`D:\diseaseDB` 化验/诊断集）均不在仓库（合规）也不在当前机器。已用**真实布局**合成数据（`test_real_layout_smoke.py`、E2E 真实布局 Excel 用例）覆盖格式路径，但这不等于真实数据验证。**需由持有数据的成员执行一次并记录** |
+| 1 | 用 2 份真实测试数据走通全流程，产出合格报告 | **通过（2027-01-02）** | 真实数据 `Shanghai_0504_part1/2.xlsx`（97 万行 × 26 列，上海气温-高尿酸血症队列，2013–2021）：上传 87MB → 校验 305 s → 诊断 → 预测 → 6 张期刊图包全链路跑通。**首轮即暴露 6 个合成数据永远发现不了的缺陷**（见事故表 2027-01-02 各条），全部修复后在同一数据上复验。排除泄漏变量后 AUC 0.57–0.63 为真实水平，平台诚实报告并正确拒绝推荐"全预测阴性"的模型。注：原始 docs/00 提及的肿瘤 Excel 与 `D:\diseaseDB` 数据未使用；本次用的是用户另行提供的真实队列 |
 | 2 | 核心模块覆盖率 ≥ 80%，集成测试覆盖主链路 | **通过** | 后端 1504 测试，TOTAL 85%（`fail_under = 82`，CI 强制）；E2E 6 条主链路 |
 | 3 | 10 万行 × 50 列全链路 ≤ 10 分钟 | **通过（有保留）** | 2026-12-31 本机（Win/12 核）456.6s，门槛 600s；原 Linux/22 核 384s。**正式数字需在 Linux 容器重跑**（本机无 Docker，脚本依赖 `resource`）。压测脚本计时口径已修正 |
 | 4 | 新增模型插件不改核心代码即可注册 | **通过** | 插件经 `[project.entry-points."cdap.models"]` 注册；`test_model_registry.py::test_dummy_plugin_registered_via_entry_points` 真实扫描 entry_points 验证 dummy 插件零改动注册 |
 
-**结论：DoD 2/3/4 通过，DoD 1 待持有真实数据的成员执行。在此之前不应打 v1.0 标签。**
+**结论：DoD 1/2/3/4 全部通过（2027-01-02）。技术层面具备 v1.0 条件；是否打标签取决于 §3.1 之外的事项（试点反馈、部署形态——用户已决定院内使用不放公网）。**
+
+**已知待办（不阻塞发布，但下一轮应处理）**：① 自动体检对 UA 这类临床核心变量截尾 16k 行并持久化新版本，未经用户确认；② `AVG(℃)` 与 `Daily_AVG(℃)` 同名却相关 ≈0，无规则可检出；③ 模型排名只看 AUC，不考虑校准质量（测试 C 中 rf 校准斜率 0.065 却排第一）。
 
 ## 4. 回顾（每次发布后）
 
@@ -141,3 +144,10 @@ Chromium headless，约 2.5 min；6 条用例见 `frontend/e2e/`）。CI 无后�
 | 用户手册与产品矛盾 | 手册未随一键分析、组间比较、图包、期刊格式更新；仍写"默认全选模型""任务类型 3 种" | R4/R5：新增用户可见功能时同步 `user-manual.md`；按钮名以 `i18n/locales` 为准 |
 | 安全审查结论未覆盖新端点 | T-FEAT 新增的图包/组间比较端点不在越权矩阵；token 有效期文档 2h、代码 15min | R5 复审逐端点核对；补 `test_cross_owner_403` / `test_viewer_cannot_bypass_owner_check` |
 | 压测"校验 ≤30s"指标虚高 | eager 模式下 `validate_dataset` 末尾的 `auto_dataset_insight.delay()` 同步执行了整个数据体检 | 脚本 patch 掉异步派发，数据体检单独计时；docs/19 §6 注明口径 |
+| **Excel 上传后所有数值列 dtype 为 object** | `parse_excel` 以 `header=None` 读入，表头是字符串、数据是数字，pandas 对混合列统一给 object；切掉表头后未重新推断 | 切表头后按列安全恢复 dtype（整列可解析才转）；`test_parser_restores_integer_dtype_for_excel` |
+| **7 级温度编码被当连续变量，78388 行被截尾成 4.5/7.5** | Excel 里以文本存的整数编码（`'4'`）走 `infer_dtype` 字符串路径，该路径无整数分类检查 | 文本型、全整数、≤10 唯一值 → categorical；`test_text_stored_integer_codes_are_categorical` |
+| **自动体检未经确认即修改 19.5% 的数据** | `_safe_auto_fixes` 对任何 RV501 warning 一律 winsorize，不区分列类型 | 截尾类动作要求 `column_profile` 判定为 continuous；拿不到类型时跳过（宁漏修不错修）。**仍待办**：对 UA 等连续核心变量也会截尾，应改为需确认 |
+| **开尔文列与摄氏度列并存，平台无提示** | 无单位一致性规则 | RV805：同名仅差括号单位标注、min/max 均差 ≈273.15 → 温标混用警告；不预设哪边是开尔文 |
+| **用 UA 预测高尿酸血症得 AUC 0.99，门禁零发现** | 所有泄漏规则依赖列名关键词（术后/出院/post…），UA 不命中；TARGET_PROXY 要求相关 ≥0.999999 | `SINGLE_FEATURE_DOMINANCE`：任一数值变量单变量 AUC ≥0.95 即 blocker，不依赖列名；尊重用户 `drop_columns` |
+| **英文图包 6 个标题全是中文** | 引擎 `charts.py` 的标题与 `_KIND_TITLES` 不同，走了"自定义标题保留翻译"分支，而翻译表里没有"曲线对比" | 英文模式一律用权威表标题 |
+| **混淆矩阵宽度不受期刊预设控制** | 硬编码 2.2 in/模型，中华系列下仍 112 mm | figsize 与 width_in 同按预设：0.5×单栏/模型，上限双栏 |
