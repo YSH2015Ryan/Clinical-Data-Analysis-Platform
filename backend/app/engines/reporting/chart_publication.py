@@ -458,7 +458,9 @@ def _render_confusion(data: dict[str, Any]) -> tuple[Any, str]:
     models = list(data.get("models") or [])
     if not models:
         raise ValueError("no confusion matrices")
-    fig, axes = plt.subplots(1, len(models), figsize=(2.2 * len(models), 2.4))
+    # 每模型占单栏的一半，总宽不超过双栏；与调用处 rendered 的 width_in 用同一公式
+    width = min(DOUBLE_COL_IN, 0.5 * SINGLE_COL_IN * len(models))
+    fig, axes = plt.subplots(1, len(models), figsize=(width, 2.4))
     axes_list = [axes] if len(models) == 1 else list(axes)
     for ax, m in zip(axes_list, models, strict=True):
         matrix = np.asarray(m["matrix"], dtype=float)
@@ -1095,7 +1097,10 @@ def _render_figures_inner(
                     rendered = [(f, lg, SINGLE_COL_IN)]
                 elif kind == "confusion_matrix":
                     f, lg = _render_confusion(data)
-                    rendered = [(f, lg, 2.2 * max(1, len(data.get("models") or [])))]
+                    # 宽度跟随预设（每个模型一张子图占单栏的一半）：此前硬编码 2.2 in/模型，
+                    # 不受期刊样式控制，中华系列预设下仍输出 112 mm（超过半栏 75 mm）。
+                    n_m = max(1, len(data.get("models") or []))
+                    rendered = [(f, lg, min(DOUBLE_COL_IN, 0.5 * SINGLE_COL_IN * n_m))]
                 elif kind == "km":
                     f, lg = _render_km(data)
                     w = DOUBLE_COL_IN if data.get("at_risk") else SINGLE_COL_IN
@@ -1135,13 +1140,12 @@ def _render_figures_inner(
             for f, lg, width in rendered:
                 saved = _save(f, formats)
                 zh_title, en_title, file_stem = _KIND_TITLES.get(kind, (kind, kind, kind))
-                # 标题按语言取平台权威表（图标题是平台生成的固定文案，不走变量名翻译）；
-                # 用户在 chart.title 里自定义了非默认标题时保留其翻译结果。
-                custom = str(chart.get("title") or "").strip()
-                if lang == "en":
-                    title_out = en_title if custom in ("", zh_title) else custom
-                else:
-                    title_out = custom or zh_title
+                # 标题按语言取平台权威表。英文模式一律用 en_title：chart.title 是引擎生成的
+                # 中文固定文案（如"ROC 曲线对比"），不在变量名翻译表里，走翻译会残留中文
+                # （真实数据 2027-01-02 抓到：英文图包里 6 个标题全是中文）。
+                # 中文模式保留引擎给的更具体标题，回退到权威表。
+                engine_title = str(chart.get("title") or "").strip()
+                title_out = en_title if lang == "en" else (engine_title or zh_title)
                 figures.append(
                     PublicationFigure(
                         figure_id="",  # 稍后统一编号

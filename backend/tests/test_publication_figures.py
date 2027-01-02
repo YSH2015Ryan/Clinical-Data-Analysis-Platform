@@ -300,11 +300,12 @@ class TestJournalCompliance:
         assert _RC["ps.fonttype"] == 42
 
     def test_english_mode_translates_title_model_and_marks_lang(self) -> None:
-        """回归：英文模式下标题曾硬取中文表；模型名曾不翻译。"""
+        """回归：英文模式下标题曾硬取中文表；模型名曾不翻译；
+        引擎生成的标题（"ROC 曲线对比"）与权威表（"ROC 曲线"）不同，曾走翻译分支残留中文。"""
         charts = [
             {
                 "kind": "roc",
-                "title": "ROC 曲线",
+                "title": "ROC 曲线对比",  # 引擎 charts.py 的真实标题，不在 _KIND_TITLES 里
                 "data": {
                     "series": [{"model_key": "逻辑回归", "fpr": [0, 1], "tpr": [0, 1], "auc": 0.7}]
                 },
@@ -315,9 +316,32 @@ class TestJournalCompliance:
         figs = render_figures(charts, label_map=DEFAULT_LABEL_MAP)
         assert len(figs) == 1
         assert figs[0].title_zh == "ROC curves"  # 不只是"含 ROC"
+        assert "曲线" not in figs[0].title_zh
         assert "Logistic regression" in figs[0].legend_zh
         assert "逻辑回归" not in figs[0].legend_zh
         assert figs[0].extra["label_lang"] == "en"
+
+    def test_confusion_matrix_width_follows_preset(self) -> None:
+        """回归：混淆矩阵曾硬编码 2.2 in/模型，不受期刊样式控制（中华系列下仍 112 mm）。"""
+        chart = {
+            "kind": "confusion_matrix",
+            "title": "混淆矩阵",
+            "data": {
+                "models": [
+                    {"model_key": "a", "matrix": [[10, 2], [3, 20]]},
+                    {"model_key": "b", "matrix": [[9, 3], [4, 19]]},
+                ]
+            },
+        }
+        from app.engines.reporting.chart_publication import JOURNAL_STYLES
+
+        fig = render_figures([chart], style="cma")[0]
+        expected = min(
+            JOURNAL_STYLES["cma"]["double_in"], 0.5 * JOURNAL_STYLES["cma"]["single_in"] * 2
+        )
+        assert fig.width_in == pytest.approx(expected, abs=0.01)
+        _assert_publication_png(fig)  # 实际像素与声明一致
+        assert _png(fig.png).size[0] / 300 * 25.4 <= 76.0  # 中华系列半栏（75 mm + 浮点余量）
 
     def test_chinese_mode_keeps_title_and_marks_zh(self) -> None:
         charts = [
